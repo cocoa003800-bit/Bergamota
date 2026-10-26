@@ -1,5 +1,44 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+## >>> garnet target added (branch `garnet`, 2026-10-27): Redmi Note 13 Pro 5G <-> iOS hackintosh <<<
+
+* **What:** port the Bergamota boot chain (stock ABL -> custom bootloader -> xnu-11215 ->
+  Renegade-patched iOS 18 root in userdata) from beryllium/SDM845 onto garnet / SM7435-AB
+  (Snapdragon 7s Gen 2, `lineageos/android_kernel_xiaomi_sm7435` vendor kernel). Phase 0
+  research and user approvals completed externally (hands-off HANDOFF.md delivered
+  2026-10-27); this fork is the approved base (vs. a clean-room reimplementation).
+* **Verified device state (live adb session 2026-10-27, Windows host):** model
+  2312DRA50G, product `garnet_global`, `ro.boot.hwc=GL`, build OS2.0.206.0.VNRMIXM
+  (HyperOS 2, Android 15, vendor security 2025-12), `flash.locked=1`,
+  `verifiedbootstate=green`, slot `_a`, dynamic partitions on. **Region correction:**
+  the handoff mapped suffix G to China; the device itself proves G = **Global** for
+  garnet, so the unlock procedure follows the *Global* Mi Community flow
+  (docs/GARNET_UNLOCK.md) and recovery uses the *Global* fastboot ROM
+  (docs/GARNET_RECOVERY.md). User's earlier "G (China)" answer was corrected against the
+  adb evidence.
+* **M0 scaffold (this commit):** docs {GARNET_RECOVERY, GARNET_UNLOCK, GARNET_M0_DEVICE}
+  (recovery doc deliberately placed first per project rules); tools/bootimg-inspect.py
+  (header v0-v4 + vendor_boot v3/v4 probe; AOSP bootimg.h-sourced offsets; selftests
+  pass on Windows Python 3.15 incl. "v3/v4 build -> DTB lives in vendor_boot" routing);
+  tools/backup-garnet.sh (persist/modemst1/2/fsg/fsc/boot/dtbo/vbmeta, both slots where
+  cheap, sha256-verified capture into the git-ignored backup/); .gitignore +ipsw/.
+* **Checked:** bootimg-inspect.py --selftest OK (boot v3, boot v4, vendor_boot v4 with 2
+  FDTs). adb device reads (getprop only, no state change) on the live phone. NOTE: boot
+  header generation of the stock image is STILL UNKNOWN until we can pull boot_a (part
+  image locked) — Android 15 SM7435 strongly suggests v3/v4, but no guess goes into
+  patchland until verified. Python availability on Windows host: `py` (3.15.0).
+* **Order standing (user-approved 2026-10-27):** bypass plan — M1 (RAM-boot bring-up via
+  `fastboot boot`, no boot-partition flash) before the full M1 chainload work; device
+  backup BEFORE any flashing; no Apple payload into git.
+* **What the user must do next (host/device, cannot be automated from here):**
+  1) Mi Community (Global) unlock petition + 168h wait + Mi Unlock Tool (Windows)
+  — docs/GARNET_UNLOCK.md; 2) docs/GARNET_RECOVERY.md §2 baseline captures;
+  3) boot a garnet OrangeFox/TWRP build once (RAM-boot is fine) and run
+  tools/backup-garnet.sh; 4) pull stock boot_a/boot_b and vendor_boot(_a/_b) so
+  bootimg-inspect.py can pin header version + DTB location.
+
+### >>> END garnet section; below: 2026-10-26 state from the beryllium session <<<
+
 ## Agent handoff / active work (2026-10-15, latest)
 
 ### >>> Bergamota app redesign (branch `claude/bergamota-app-redesign` off develop, 2026-10-26): the State Rail <<<

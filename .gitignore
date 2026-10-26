@@ -12,3 +12,7 @@ xnu/out/
 xnu/out-*/
 __pycache__/
 tools/identity/out/
+
+# Apple ipsw payload fetched by the user locally (rule: never commit)
+ipsw/
+*.ipsw
