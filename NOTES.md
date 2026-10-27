@@ -22,6 +22,18 @@
   pass on Windows Python 3.15 incl. "v3/v4 build -> DTB lives in vendor_boot" routing);
   tools/backup-garnet.sh (persist/modemst1/2/fsg/fsc/boot/dtbo/vbmeta, both slots where
   cheap, sha256-verified capture into the git-ignored backup/); .gitignore +ipsw/.
+* **Apple payload staged per rules (2026-10-27):** target IPSW iOS 18.7.8 build 22H352 for
+  iPhone XR (iPhone11,8) — the hand-off's pinned target — started downloading into the
+  git-ignored `ipsw/` (curl resume, background PID 9172; ~8.68 GB at ~9.5 MB/s). Source
+  URL IS the official Apple updates.cdn-apple.com fullrestore URL
+  (2026WinterFCS/fullrestores/122-58419/209B7F8A-225C-49D6-BFA4-C95F360DDD69/
+  iPhone11,8_18.7.8_22H352_Restore.ipsw), cross-consistent on applefirmwares.com AND
+  betaprofile.dev, HEAD-verified Content-Length 8683785175 before start.
+  ipsw.me API does NOT currently list 18.7.x for iPhone11,8 (its list stops at iOS
+  18.2.1) — the CDN URL was therefore sourced from the two third-party index pages
+  (same hash-based path both times; final integrity must be re-checked after the
+  download against SHA1/SHA256 published alongside the firmware). Apple Copyright
+  rules still apply: NEVER committed, ipsw/ is git-ignored.
 * **Checked:** bootimg-inspect.py --selftest OK (boot v3, boot v4, vendor_boot v4 with 2
   FDTs). adb device reads (getprop only, no state change) on the live phone. NOTE: boot
   header generation of the stock image is STILL UNKNOWN until we can pull boot_a (part
