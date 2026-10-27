@@ -27,6 +27,18 @@
   header generation of the stock image is STILL UNKNOWN until we can pull boot_a (part
   image locked) — Android 15 SM7435 strongly suggests v3/v4, but no guess goes into
   patchland until verified. Python availability on Windows host: `py` (3.15.0).
+* **Unlock asset downloads prepared (2026-10-27, host Windows; `downloads/` is
+  git-ignored, SHA256SUMS.txt inside):** Mi Unlock Tool OFFICIAL link extracted from the
+  official page en.miui.com/unlock/download_en.html itself
+  (https://miuirom.xiaomi.com/rom/u1106245679/6.5.224.28/miflash_unlock-en-6.5.224.28.zip,
+  miflash_unlock-en-6.5.224.28.zip sha256 f32ebf00...); Google platform-tools
+  (fastboot.exe 37.0.1 working); OrangeFox OFFICIAL garnet R12.0_1 (dl id
+  Resolved by browser clickthrough, 6aa6daa952dcec1e1cea3873, SignApk-signed zip.
+  **bootimg-inspect.py REAL-WORLD validated** on OrangeFox recovery.img: it is header
+  v4 (header_size 1584, page 4096) — strongest practical evidence yet that stock
+  garnet boot images are v3/v4-family; DTB therefore lives in vendor_boot. Remaining
+  download for the user: the Global garnet fastboot ROM from xiaomirom.com (recovery
+  asset, ~5.8 GB — NOT auto-downloaded; link in docs/GARNET_RECOVERY.md §3).
 * **Order standing (user-approved 2026-10-27):** bypass plan — M1 (RAM-boot bring-up via
   `fastboot boot`, no boot-partition flash) before the full M1 chainload work; device
   backup BEFORE any flashing; no Apple payload into git.

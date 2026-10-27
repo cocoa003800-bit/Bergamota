@@ -16,3 +16,6 @@ tools/identity/out/
 # Apple ipsw payload fetched by the user locally (rule: never commit)
 ipsw/
 *.ipsw
+
+# host-side downloads (official installers/binaries; not for git)
+downloads/

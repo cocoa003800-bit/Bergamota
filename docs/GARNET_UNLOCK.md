@@ -47,6 +47,39 @@ running HyperOS 2.
    vbmeta dumps into `backup/` (git-ignored), sha256 manifest included. Verified files
    before something is flashed.
 
+## Live procedure cross-checked 2026-10-27 (HyperOS-era non-CN flow)
+
+Source: realdtn2/xiaomi-unlocking-rooting-guide (GitHub, 2026 revision) cross-checked
+against the earlier c.mi.com/XDA findings. Refinements that the 2025/26 web research
+above does NOT mention:
+
+1. Mi account itself must be **older than 30 days**.
+2. Enable **Find Device** in Mi Cloud before applying (reported necessary for
+   reliability).
+3. OEM Unlocking must be ON under Developer Options (separate from the Mi Unlock
+   binding).
+4. Community app: uninstall before reinstalling the latest Play-Store build, then in
+   the app "Me tab → Set up → Change region → Global" (account region must match the
+   global device).
+5. Apply in the app exactly at **00:00 GMT+8 daily** (quota window);
+   KST = 01:00. Hitting it late returns "application quota limit reached".
+   An "Account Error" is reported to clear only after ~10 days of retries — different
+   failure class from quota.
+6. After the grant: log out of the Mi account on the phone, reboot, log back in
+   (account-device binding refresh).
+7. On mobile data (Wi-Fi OFF): Developer Options → "Mi Unlock status" →
+   "Add account and device".
+8. Host: run **miflash_unlock.exe** from the official Mi Unlock Tool
+   (http://en.miui.com/unlock/download_en.html), sign in with the same account,
+   `adb reboot fastboot`, press Unlock. The tool displays the real remaining
+   countdown for THIS account/device (sources still disagree 72h vs 168h on
+   different HyperOS builds — treat the tool's number as authoritative, not either
+   source). During the countdown: DO NOT log out of the Mi account on the phone or
+   in the Community app, or the countdown restarts.
+9. When the countdown reaches zero, repeat step 8; the unlock erases userdata
+   (backup via tools/backup-garnet.sh only AFTER this wipe — the device must be
+   unlocked for the recovery RAM-boot to run).
+
 ## Facts to re-verify at unlock day (source threads move)
 
 - Whether the Mi Community Global app ask flow has changed version numbers / wording.
