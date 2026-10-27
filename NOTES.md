@@ -54,6 +54,22 @@
 * **Order standing (user-approved 2026-10-27):** bypass plan — M1 (RAM-boot bring-up via
   `fastboot boot`, no boot-partition flash) before the full M1 chainload work; device
   backup BEFORE any flashing; no Apple payload into git.
+* **Automation split + human-instructions overlay (2026-10-27):** scripts drive every
+  adb/fastboot-describable step (incl. device-presence polling to continue sequences);
+  the only true human steps are physical (button combos, cable reseats, entering the
+  Mi-Unlock account password in the GUI). For those, `tools/host-overlay.py` puts a
+  fullscreen semi-transparent big-text prompt on the user's SECOND monitor
+  (EnumDisplayMonitors VAT rect, tkinter `-alpha 0.88`), and any script pokes it with
+  `tools/overlay-send.py "지금 전원+볼륨다운 5초"` + `--countdown N` per-second re-render
+  (UDP localhost:5077; TTL auto-drops stale text so a past step cannot linger).
+  Also `tools/garnet-gate.py` (same day): phase-gate script that blocks backup/recovery/
+  boot/flash steps without (in order) the fastboot ROM staged, a verified backup/, an
+  unlocked garnet fastboot device (product checked >30 % battery), and verbatim
+  `--yes-i-understand` + a number-free plan file for flash — making a destructive
+  mistake procedurally impossible rather than instructed-against. Gate selftest:
+  py_compile OK; backup/flash phases correctly NO-GO on the empty host; flash correctly
+  refuses without --plan/--yes-i-understand. Overlay selftest: window + UDP send->text
+  swap->close all OK (ran on the host's live display).
 * **What the user must do next (host/device, cannot be automated from here):**
   1) Mi Community (Global) unlock petition + 168h wait + Mi Unlock Tool (Windows)
   — docs/GARNET_UNLOCK.md; 2) docs/GARNET_RECOVERY.md §2 baseline captures;
