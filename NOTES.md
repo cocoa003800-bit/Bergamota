@@ -70,6 +70,20 @@
   py_compile OK; backup/flash phases correctly NO-GO on the empty host; flash correctly
   refuses without --plan/--yes-i-understand. Overlay selftest: window + UDP send->text
   swap->close all OK (ran on the host's live display).
+* **Overlay round 2 (2026-10-27, user-driven):** host is 2 monitors (Windows primary
+  1920x1080 at 0,0 = enum 0; secondary 1280x720 at +1920,+0 = enum 1,
+  tools/overlay-monitors.py). (1) countdown/timer messages now RED (#ff3b30, 44pt
+  bold) via the TICK path, plain text stays white 34pt; double-click anywhere on the
+  overlay closes it (root + both labels bound). (2) initial placement got a real fix:
+  tkinter `-fullscreen` set BEFORE the monitor-targeting geometry keeps the window on
+  the first-mapped screen (primary) — geometry now first, fullscreen after.
+  (3) `MOVETO:N` UDP command moves the LIVE window to monitor N without a restart
+  (fullscreen off→geometry→on). (4) tools/overlay-ctl.ps1 (Name-filtered process
+  list/kill; live lesson: an inline-powershell-from-bash `host-overlay` token in a
+  whole-CommandLine filter matches the running shells themselves — enumerate/filter
+  py.exe/python.exe/pythonw.exe from a real .ps1 file only);
+  overlay writes its mapped position to logs/overlay-pos.log (unverified placement is
+  a guess, log is the fact). find-overlay.ps1 removed (superseded).
 * **What the user must do next (host/device, cannot be automated from here):**
   1) Mi Community (Global) unlock petition + 168h wait + Mi Unlock Tool (Windows)
   — docs/GARNET_UNLOCK.md; 2) docs/GARNET_RECOVERY.md §2 baseline captures;

@@ -76,13 +76,18 @@ class Overlay:
         self.root.title("garnet overlay")
         self.root.configure(bg="black")
         self.root.attributes("-topmost", True)
-        self.root.attributes("-fullscreen", True)
+        # NOTE: -fullscreen must be set AFTER the monitor-targeting geometry,
+        # else Windows keeps the window on the screen it first mapped on (the
+        # primary) and mobile geometry gets ignored. *
         try:
             self.root.attributes("-alpha", alpha)
         except tk.TclError:
             pass
         self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
         self.root.bind("<Escape>", lambda e: self.root.destroy())
+        # user-requested: double-click anywhere on the overlay closes it
+        # (labels get the same bind right after they are created below)
+        self.root.bind("<Double-Button-1>", lambda e: self.root.destroy())
 
         mons = monitor_list()
         if mons and 0 <= monitor < len(mons):
@@ -92,6 +97,7 @@ class Overlay:
             print(f"NOTE: monitor {monitor} not found "
                   f"({len(mons)} monitors present); using the primary", file=sys.stderr)
         # else: leave tkinter to pick (covers the primary on non-Windows)
+        self.root.attributes("-fullscreen", True)  # now AFTER geometry (see NOTE)
 
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
@@ -99,19 +105,35 @@ class Overlay:
 
         self.gold = 10**6  # last wall time a message was accepted
         self.show = None
+        self._fg_idle = ("#f2f2f2", ("Segoe UI", 34))
+        self._fg_timer = ("#ff3b30", ("Segoe UI", 44, "bold"))  # user: timers in red
         self.step_label = tk.Label(self.root, text=start_text or idle_text,
-                                   fg="#f2f2f2", bg="black",
-                                   font=("Segoe UI", 34), wraplength=1800,
+                                   fg=self._fg_idle[0], bg="black",
+                                   font=self._fg_idle[1], wraplength=1800,
                                    justify="center")
         self.step_label.grid(row=0, column=0, sticky="nsew", padx=80, pady=60)
         self.state_label = tk.Label(self.root, text="garnet overlay · UDP ← localhost:%d"
                                     " · Esc closes" % port,
                                     fg="#5a5a5a", bg="black", font=("Segoe UI", 13))
         self.state_label.grid(row=1, column=0, sticky="s", pady=18)
+        dbl = lambda e: self.root.destroy()
+        self.step_label.bind("<Double-Button-1>", dbl)
+        self.state_label.bind("<Double-Button-1>", dbl)
 
         threading.Thread(target=self.serve, args=(port,), daemon=True).start()
         threading.Thread(target=self.tick, args=(), daemon=True).start()
+        # position log once mapped (next launches are verifiably, not assumed):
+        self.root.after(1500, self._logpos)
         self.root.mainloop()
+
+    def _logpos(self):
+        try:
+            line = (f"pos x={self.root.winfo_x()} y={self.root.winfo_y()} "
+                    f"wh={self.root.winfo_width()}x{self.root.winfo_height()}")
+            with open("logs/overlay-pos.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {line}\n")
+        except OSError:
+            pass
 
     # ------------------------------------------------------------------ sched --
     def tick(self):
@@ -129,7 +151,12 @@ class Overlay:
             self.show = None
 
     def _set(self, text: str):
-        self.step_label.configure(text=text)
+        fg, font = self._fg_idle
+        self.step_label.configure(text=text, fg=fg, font=font)
+
+    def _set_timer(self, text: str):
+        fg, font = self._fg_timer
+        self.step_label.configure(text=text, fg=fg, font=font)
 
     # ------------------------------------------------------------------- net --
     def serve(self, port):
@@ -144,6 +171,15 @@ class Overlay:
             if not msg:
                 continue
             self.gold = time.time()
+            if msg.startswith("MOVETO:"):
+                # MOVETO:N — move the live window to monitor N (python-side picking,
+                # the user confirms by seeing which screen the text lands on)
+                try:
+                    n = int(msg[7:].strip() or "-1")
+                    self.root.after(0, self._move_to, n)
+                except ValueError:
+                    pass
+                continue
             if msg.startswith("TICK:"):
                 # TICK: [seconds] TEXT — a countdown hint that re-renders per second
                 try:
@@ -155,7 +191,21 @@ class Overlay:
             self._apply_text(msg)
 
     def _apply_text(self, text):
-        self.root.after(0, self._set, text)
+        self.root.after(0, self._set, text)  # normal news = idle styling (white)
+
+    def _move_to(self, n):
+        mons = monitor_list()
+        if not (
+            mons
+            and -1 < n < len(mons)
+        ):
+            self._set(f"MOVETO {n}: 그런 모니터가 없습니다 (총 {len(mons) if mons else 0} 개)")
+            return
+        m = mons[n]
+        self.root.attributes("-fullscreen", False)
+        self.root.geometry(f"{m['w']}x{m['h']}+{m['x']}+{m['y']}")
+        self.root.attributes("-fullscreen", True)
+        self._set(f"MOVETO {n}: OK — 지금화면이 맞나요? ({m['w']}x{m['h']}) 나오는 곳")
 
     def _countdown(self, secs, text):
         end = time.time() + secs
@@ -163,8 +213,9 @@ class Overlay:
         def render():
             remain = end - time.time()
             if remain <= 0:
+                self.root.after(0, self._set, text + "\n— 카운트다운 종료")
                 return
-            self._set(f"{text}\n{int(remain) + 1}s")
+            self.root.after(0, self._set_timer, f"{text}\n{int(remain) + 1}s")
             self.root.after(1000, render)
 
         render()
