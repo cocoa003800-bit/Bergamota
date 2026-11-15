@@ -29,18 +29,24 @@ py tools/d2s-fdt.py backup/note10/live.dtb --grep ufs
 
 ## 2. Memory map (from `/memory@*`, `#address-cells = 2`)
 
+There are **eight** `/memory@*` nodes, and together they do describe the full 12 GB:
+
 | Node | Base | Size |
 |---|---|---|
 | `memory@80000000` | `0x0000_0000_8000_0000` | 938 MiB (`0x3AB00000`) |
 | `memory@C0000000` | `0x0000_0000_C000_0000` | 512 MiB (`0x20000000`) |
-| `memory@880000000` | `0x0000_0008_8000_0000` | 2 GiB (`0x80000000`) |
+| `memory@E1900000` | `0x0000_0000_E190_0000` | 487 MiB (`0x1E700000`) |
+| `memory@880000000` | `0x0000_0008_8000_0000` | 2 GiB |
 | `memory@900000000` | `0x0000_0009_0000_0000` | 2 GiB |
 | `memory@980000000` | `0x0000_0009_8000_0000` | 2 GiB |
+| `memory@A00000000` | `0x0000_000A_0000_0000` | 2 GiB |
+| `memory@A80000000` | `0x0000_000A_8000_0000` | 2 GiB |
 
-Declared total **7.4 GiB of the 12 GB**; the rest is firmware/secure/EL2 reservations.
-**This is not the single-range picture d1x documented** (it declared `0x80000000-0xFFFFFFFF`
-and one 10 GiB block). A d2s ADT has to describe five ranges, and the port has to survive
-the resulting fragmentation.
+Declared total **12,177 MiB ≈ 11.9 GiB** — i.e. the whole 12 GB, including the five 2 GiB
+blocks that d1x only documented as one 10 GiB region at `0x880000000`. The low 2 GiB is also
+not one range but three (938 + 512 + 487 MiB, separated by the framebuffer at `0xCA000000`
+and the modem/secure holes). **An ADT that declares one range, as d1x's did, throws away most
+of the RAM**: a d2s ADT should carry all eight.
 
 ### 2a. Reserved-memory (15 nodes)
 
@@ -157,7 +163,7 @@ Full list in `logs/d2s-gpt.txt` (37 entries). The ones the port touches:
 | Framebuffer | `0xCA000000` | identical | BootShim heartbeat unchanged |
 | CPU/MPIDR | 4×A55, 2×A75, 2×M4 | identical | ADT `cpu_regs` unchanged |
 | Panel | S6E3HA9 1080×2280, stride 4320 | 3040×1440 (17.5 MB frames) | real work: IOMFB swap record, presenter |
-| DRAM description | one 10 GiB block at `0x880000000` + low 2 GiB | five ranges, 2 GiB each above 4 GiB | ADT must list five ranges |
+| DRAM description | one 10 GiB block at `0x880000000` + low 2 GiB | 3 low ranges + 5×2 GiB = 11.9 GiB usable | ADT must list eight ranges; d1x's single range would hide ~10 GiB |
 | `userdata` window | starts LBA 3313152 | starts LBA 3538432 | do not copy d1x LBA numbers |
 | PMIC bus | — | `s2mps19` on `speedy@15970000` (SPI) | battery/power work |
 | dtbo entry in use | — | index **9** | extract entry 9, not entry 0 |
@@ -168,5 +174,10 @@ Full list in `logs/d2s-gpt.txt` (37 entries). The ones the port touches:
 - Panel driver IC and its init sequence (`lcdtype=8455186` only names the type).
 - Touch is located and matches d1x (§7); what is still unknown is the firmware/`tclm` level
   content and the FOD area geometry semantics.
-- Which `dtbo` entry the bootloader hands to the kernel vs. what `dtbo_idx=9` means for the
-  DT the port must ship (we have the 10-entry table dumped; entry 9 is 207,988 B).
+- **Resolved:** entry 9 of `dtbo` is extracted to `logs/d2s-dtbo9.dtb` (207,988 B, 1,368 nodes,
+  `compatible = samsung,D2X EUR OPEN 24 / samsung,EXYNOS9825`, no `model`, no `/memory`). It is an
+  **overlay**: the bootloader merges it onto the base DT (the `dtb` partition's 1-entry table,
+  238,844 B payload) and the kernel then sees `live.dtb` (1,915 nodes, 390,213 B, model present).
+  So the port has three options and must pick one deliberately: ship the merged `live.dtb` in the
+  boot image's dt_table (what `logs/v2-be-live.img` does), ship base DT + overlay and let LK merge,
+  or ship Samsung's own base table verbatim (`logs/v2-raw-dtb.img`).
