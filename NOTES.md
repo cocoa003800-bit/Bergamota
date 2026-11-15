@@ -160,8 +160,14 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     identical), then `adb reboot recovery`. At +30 s there is **no adb device and no Samsung USB
     device** -- unlike the little-endian attempt, LK did **not** fall back to download mode, which
     is the expected signature of our stub running (it has no USB stack). The screen state is the
-    remaining unknown, and it decides the next step (red band = gate passed and `0xCA000000` is
-    the scanout; black = image accepted but the paint is not visible; logo/DTH = still rejected).
+    of the **screen** turned out to be **`UFDT`**: the DTH header check now passes and LK stops in
+    its Unified-FDT step instead, so the big-endian fix was correct and the remaining problem is the
+    DT *application*, not the table header. Most likely cause: we shipped the **already merged**
+    tree (`live.dtb`, 390,213 B) while LK still applies the `dtbo` overlay itself, so the overlay is
+    applied twice / onto a tree that no longer has the fragments' targets. The next test therefore
+    carries **Samsung's own `dtb` table verbatim** (base DT, 238,844 B payload, entry
+    `id 0 / rev 0 / custom (0, 0xFF000000, 0, 0)`) with our stub as the kernel:
+    `logs/odin/ap2-heartbeat-dtb.tar`, verified byte-identical to `backup/note10/dtb.img[0:238908]`.
   - **The dump files carry 82 bytes of `dd` stderr (found 2026-11-16, cost a failed flash).** The
     partition dumps were taken with `adb exec-out 'dd ...' > file`, so dd's summary line landed in
     the file: `dump = partition + 82 B` for BOTH `boot` (57,671,762 vs 57,671,680) and `recovery`
