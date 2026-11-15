@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""d2s-bootimg.py — build and inspect Samsung/Android boot images for the Exynos 9825
+Note 10+ port, in the exact shape the Samsung LK bootloader accepts.
+
+Why this exists (verified against the d1x port record, 2026-11-15):
+  * LK rejects a recovery image that carries no dt_table  -> "[DTH] dt table header check fail"
+  * appending the raw vendor FDT after the ramdisk is also rejected -> "DT Load Fail"
+  * the shape that boots is header v2 with a dtb section holding a ONE-ENTRY dt_table
+    whose entry is the full live FDT (d1x: 376 KiB), page size 0x800.
+
+So the packer is not a convenience: it is the gate between "image rejected" and "BootShim runs".
+
+Also inspects whatever header it is given, so the stock d2s dump can be identified
+(it is v1, page 2048, kernel_addr 0x10008000, no ramdisk, no attached DTB).
+
+Usage:
+  py tools/d2s-bootimg.py --info backup/note10/boot.img
+  py tools/d2s-bootimg.py --kernel STUB.bin --dtb backup/note10/live.dtb -o out.img
+  py tools/d2s-bootimg.py --selftest
+"""
+
+import argparse
+import hashlib
+import struct
+import sys
+
+ANDROID_MAGIC = b"ANDROID!"
+DT_TABLE_MAGIC = 0xD7B7AB1E
+PAGE = 0x800                      # d1x: pagesize 0x800; d2s stock image also uses 2048
+KERNEL_ADDR = 0x10008000          # d1x: kernel_offset; d2s stock: kernel_addr
+TAGS_ADDR = 0x10000100            # d1x: tags_offset;  d2s stock: tags_addr
+DTB_ADDR = 0x10000000 + 0x01F00000  # informational only; LK reads dt_table, not this
+
+# boot_img_hdr: v0 1632 | v1 +16 = 1648 | v2 +12 = 1660
+HDR_V0, HDR_V1, HDR_V2 = 1632, 1648, 1660
+DT_HDR_SIZE = 32
+DT_ENTRY_SIZE = 32
+
+
+def pad(data, page=PAGE):
+    rem = len(data) % page
+    return data if rem == 0 else data + b"\x00" * (page - rem)
+
+
+def build_dt_table(dtbs, page=PAGE):
+    """One-entry-per-dtb table exactly as libufdt/AOSP expects."""
+    count = len(dtbs)
+    entries_off = DT_HDR_SIZE
+    blobs_off = DT_HDR_SIZE + count * DT_ENTRY_SIZE
+    blobs = b""
+    entries = b""
+    for i, blob in enumerate(dtbs):
+        entries += struct.pack("<IIIIIIII", len(blob), blobs_off + len(blobs), i, 0, 0, 0, 0, 0)
+        blobs += pad(blob, 4)
+    total = blobs_off + len(blobs)
+    header = struct.pack("<IIIIIIII", DT_TABLE_MAGIC, total, DT_HDR_SIZE,
+                         DT_ENTRY_SIZE, count, entries_off, page, 0)
+    return header + entries + blobs
+
+
+def build_bootimg_v2(kernel, dt_table, cmdline=b"", name=b"d2s", page=PAGE):
+    kernel = pad(kernel, page)
+    dtb_section = pad(dt_table, page)
+    hdr = bytearray(HDR_V2)
+    hdr[0:8] = ANDROID_MAGIC
+    struct.pack_into("<I", hdr, 8, len(kernel.rstrip(b"\x00")) if kernel.strip(b"\x00") else len(kernel))
+    # kernel_size must be the raw payload length, not the padded block
+    struct.pack_into("<I", hdr, 12, KERNEL_ADDR)
+    struct.pack_into("<I", hdr, 16, 0)          # ramdisk_size
+    struct.pack_into("<I", hdr, 20, 0)          # ramdisk_addr
+    struct.pack_into("<I", hdr, 24, 0)          # second_size
+    struct.pack_into("<I", hdr, 28, 0)          # second_addr
+    struct.pack_into("<I", hdr, 32, TAGS_ADDR)
+    struct.pack_into("<I", hdr, 36, page)
+    struct.pack_into("<I", hdr, 40, 2)          # header_version = 2
+    struct.pack_into("<I", hdr, 44, 0)          # os_version
+    hdr[48:48 + min(16, len(name))] = name[:16]
+    hdr[64:64 + min(512, len(cmdline))] = cmdline[:512]
+    struct.pack_into("<I", hdr, 1632, 0)        # recovery_dtbo_size
+    struct.pack_into("<Q", hdr, 1636, 0)        # recovery_dtbo_offset
+    struct.pack_into("<I", hdr, 1644, HDR_V2)   # header_size
+    struct.pack_into("<I", hdr, 1648, len(dt_table))   # dtb_size
+    struct.pack_into("<Q", hdr, 1652, DTB_ADDR)        # dtb_addr
+    return bytes(hdr) + bytes(page - HDR_V2) + kernel + dtb_section
+
+
+def parse(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    if len(data) < HDR_V0 or data[:8] != ANDROID_MAGIC:
+        raise SystemExit(f"{path}: not an Android boot image")
+    ver = struct.unpack_from("<I", data, 40)[0]
+    page = struct.unpack_from("<I", data, 36)[0] or 2048
+    info = {
+        "version": ver,
+        "page_size": page,
+        "kernel_size": struct.unpack_from("<I", data, 8)[0],
+        "kernel_addr": struct.unpack_from("<I", data, 12)[0],
+        "ramdisk_size": struct.unpack_from("<I", data, 16)[0],
+        "tags_addr": struct.unpack_from("<I", data, 32)[0],
+        "file_size": len(data),
+    }
+    if ver >= 1:
+        info["header_size_field"] = struct.unpack_from("<I", data, 1644)[0]
+        info["recovery_dtbo_size"] = struct.unpack_from("<I", data, 1632)[0]
+    if ver >= 2:
+        info["dtb_size"] = struct.unpack_from("<I", data, 1648)[0]
+        info["dtb_addr"] = struct.unpack_from("<Q", data, 1652)[0]
+        off = ((HDR_V2 + page - 1) // page) * page
+        off += ((info["kernel_size"] + page - 1) // page) * page
+        off += ((info["ramdisk_size"] + page - 1) // page) * page
+        if info["recovery_dtbo_size"]:
+            off += ((info["recovery_dtbo_size"] + page - 1) // page) * page
+        if off + 8 <= len(data):
+            magic, total = struct.unpack_from("<II", data, off)
+            if magic == DT_TABLE_MAGIC:
+                hdr_size, ent_size, count = struct.unpack_from("<III", data, off + 8)
+                info["dt_table"] = {"entries": count, "header_size": hdr_size,
+                                    "entry_size": ent_size, "total_size": total}
+    return info, data
+
+
+def minimal_fdt():
+    """A valid, minimal flattened device tree (selftest fixture, not a real d2s tree)."""
+    struct_blk = struct.pack(">I", 1) + b"\x00\x00\x00\x00"      # BEGIN_NODE ""
+    struct_blk += struct.pack(">I", 2)                            # END_NODE
+    struct_blk += struct.pack(">I", 9)                            # FDT_END
+    strings = b""
+    rsv = struct.pack(">QQ", 0, 0)
+    off_struct = 40 + len(rsv)
+    off_strings = off_struct + len(struct_blk)
+    total = off_strings + len(strings)
+    hdr = struct.pack(">10I", 0xD00DFEED, total, off_struct, off_strings,
+                      off_struct - 40, 17, 16, 0, len(strings), len(struct_blk))
+    return hdr + rsv + struct_blk + strings
+
+
+# --- AArch64 encoders for the bring-up stub ---------------------------------
+# The build host has no assembler (no clang/gcc/llvm-mc), so the heartbeat payload is
+# emitted here as raw instruction words and decoded back before use.
+
+def a64_movz(rd, imm16, hw=0):   return 0xD2800000 | (hw << 21) | (imm16 << 5) | rd
+def a64_movk(rd, imm16, hw=0):   return 0xF2800000 | (hw << 21) | (imm16 << 5) | rd
+def a64_add_x(rd, rn, rm):       return 0x8B000000 | (rm << 16) | (rn << 5) | rd
+def a64_str_w_post(rt, rn):      return 0xB8004400 | (rn << 5) | rt          # STR Wt,[Xn],#4
+def a64_cmp_x(rn, rm):           return 0xEB000000 | (rm << 16) | (rn << 5) | 0x1F
+def a64_b_cond(cond, off):       return 0x54000000 | (((off // 4) & 0x7FFFF) << 5) | cond
+def a64_b(off):                  return 0x14000000 | ((off // 4) & 0x3FFFFFF)
+
+
+def heartbeat_stub(fb_base=0xCA000000, span=0x100000, colour=0xFFFF0000):
+    """Paint `span` bytes of `colour` at `fb_base`, then spin. This is the loader
+    heartbeat d1x uses (red screen at 0xCA000000) in its smallest form: it proves LK
+    accepted our image and that the framebuffer base is where the bootloader says."""
+    w = [
+        a64_movz(1, (fb_base >> 16) & 0xFFFF, 1),      # x1 = fb_base
+        a64_movz(2, colour & 0xFFFF, 0),               # x2 = colour low half
+        a64_movk(2, (colour >> 16) & 0xFFFF, 1),       # x2 = colour (32-bit)
+        a64_movz(3, (span >> 16) & 0xFFFF, 1),         # x3 = span
+        a64_add_x(3, 1, 3),                            # x3 = fb_base + span
+        a64_str_w_post(2, 1),                          # loop: str w2,[x1],#4
+        a64_cmp_x(1, 3),                               #   cmp x1, x3
+        a64_b_cond(0b0011, -8),                        #   b.lo loop
+        a64_b(0),                                      # hang: b hang
+    ]
+    return b"".join(struct.pack("<I", i) for i in w)
+
+
+def decode_stub(blob):
+    """Read the stub back as mnemonics, so a bad encoder is caught here, not on the phone."""
+    out = []
+    for (w,) in struct.iter_unpack("<I", blob):
+        if w & 0xFF800000 == 0xD2800000:
+            out.append(f"movz x{(w & 31)}, #{((w >> 5) & 0xFFFF):#x}, lsl #{(w >> 21) & 3}")
+        elif w & 0xFF800000 == 0xF2800000:
+            out.append(f"movk x{(w & 31)}, #{((w >> 5) & 0xFFFF):#x}, lsl #{(w >> 21) & 3}")
+        elif w & 0xFFE0FC00 == 0x8B000000:
+            out.append(f"add x{(w & 31)}, x{(w >> 5) & 31}, x{(w >> 16) & 31}")
+        elif w & 0xFFE00C00 == 0xB8000400:
+            out.append(f"str w{(w & 31)}, [x{(w >> 5) & 31}], #{((w >> 12) & 0x1FF):#x}")
+        elif w & 0xFFE0FC1F == 0xEB00001F:
+            out.append(f"cmp x{(w >> 5) & 31}, x{(w >> 16) & 31}")
+        elif w & 0xFF000010 == 0x54000000:
+            off = ((w >> 5) & 0x7FFFF)
+            off = off - 0x80000 if off & 0x40000 else off
+            out.append(f"b.cond #{off * 4} (cond {(w & 0xF)}) ")
+        elif w & 0xFC000000 == 0x14000000:
+            off = w & 0x3FFFFFF
+            off = off - 0x4000000 if off & 0x2000000 else off
+            out.append(f"b #{off * 4}")
+        else:
+            out.append(f"<unknown {w:#010x}>")
+    return out
+
+
+def selftest():
+    fdt = minimal_fdt()
+    if struct.unpack_from(">I", fdt, 0)[0] != 0xD00DFEED:
+        raise SystemExit("selftest: fixture is not an FDT")
+    if struct.unpack_from(">I", fdt, 4)[0] != len(fdt):
+        raise SystemExit("selftest: totalsize mismatch")
+    table = build_dt_table([fdt])
+    magic, total, hsz, esz, count, eoff, pg, _ = struct.unpack_from("<IIIIIIII", table, 0)
+    assert magic == DT_TABLE_MAGIC and count == 1 and hsz == 32 and esz == 32, "table header"
+    assert total == len(table), "table total_size"
+    dsize, doff = struct.unpack_from("<II", table, eoff)
+    assert dsize == len(fdt), "entry size"
+    assert table[doff:doff + dsize] == fdt, "entry payload"
+    stub = b"\x1f\x20\x03\xd5" * 8          # 8x NOP as a stand-in payload
+    img = build_bootimg_v2(stub, table, cmdline=b"d2s-test", name=b"d2s")
+    open("logs/d2s-selftest.img", "wb").write(img) if False else None
+    info, data = (None, img)
+    # parse from memory: write to a temp file to exercise the reader end to end
+    import tempfile, os
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".img") as tf:
+        tf.write(img)
+        tmp = tf.name
+    try:
+        info, _ = parse(tmp)
+    finally:
+        os.unlink(tmp)
+    assert info["version"] == 2, info
+    assert info["page_size"] == PAGE, info
+    assert info["dt_table"]["entries"] == 1, info
+    assert info["dt_table"]["total_size"] == len(table), info
+    stub = heartbeat_stub()
+    assert len(stub) == 9 * 4, len(stub)
+    dec = decode_stub(stub)
+    assert not any("unknown" in d for d in dec), dec
+    assert dec[0].startswith("movz x1, #0xca00"), dec[0]
+    assert dec[5].startswith("str w2, [x1], #0x4"), dec[5]
+    print("selftest OK: v2 image, page", info["page_size"], "kernel", info["kernel_size"],
+          "dt_table", info["dt_table"], "size", len(img))
+    print("heartbeat stub bytes:", len(stub))
+    for i, d in enumerate(dec):
+        print(f"   +0x{i*4:02x}  {d}")
+    print("sha256", hashlib.sha256(img).hexdigest())
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--info", metavar="IMG")
+    ap.add_argument("--kernel", metavar="BIN", help="raw payload (BootShim / loader stub)")
+    ap.add_argument("--dtb", metavar="DTB", help="live FDT to wrap in the one-entry dt_table")
+    ap.add_argument("-o", "--out", metavar="IMG")
+    ap.add_argument("--cmdline", default="", help="kernel cmdline (d2s port boot args)")
+    ap.add_argument("--name", default="d2s")
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--heartbeat", action="store_true",
+                    help="use the built-in paint-the-framebuffer stub instead of --kernel")
+    a = ap.parse_args(argv)
+
+    if a.selftest:
+        return selftest()
+    if a.heartbeat and a.out and a.dtb:
+        stub = heartbeat_stub()
+        for i, d in enumerate(decode_stub(stub)):
+            print(f"   +0x{i*4:02x}  {d}")
+        tables = build_dt_table([open(a.dtb, "rb").read()])
+        img = build_bootimg_v2(stub, tables, cmdline=a.cmdline.encode(), name=a.name.encode())
+        with open(a.out, "wb") as f:
+            f.write(img)
+        print(f"{a.out}: {len(img)} bytes (stub {len(stub)}, dt_table {len(tables)}) "
+              f"sha256 {hashlib.sha256(img).hexdigest()}")
+        return 0
+    if a.info:
+        info, _ = parse(a.info)
+        print(f"== {a.info}")
+        for k, v in info.items():
+            print(f"   {k:22s} {v if not isinstance(v, int) else hex(v) + f' ({v})'}")
+        return 0
+    if not (a.kernel and a.dtb and a.out):
+        ap.error("need --kernel, --dtb and -o (or --info/--selftest)")
+    kernel = open(a.kernel, "rb").read()
+    dtb = open(a.dtb, "rb").read()
+    if struct.unpack_from(">I", dtb, 0)[0] != 0xD00DFEED:
+        raise SystemExit(f"{a.dtb}: not a flattened device tree (bad magic)")
+    if struct.unpack_from(">I", dtb, 4)[0] != len(dtb):
+        raise SystemExit(f"{a.dtb}: totalsize {struct.unpack_from('>I', dtb, 4)[0]} != file {len(dtb)} "
+                         "(truncated capture?)")
+    table = build_dt_table([dtb])
+    img = build_bootimg_v2(kernel, table, cmdline=a.cmdline.encode(), name=a.name.encode())
+    with open(a.out, "wb") as f:
+        f.write(img)
+    print(f"{a.out}: {len(img)} bytes, kernel {len(kernel)}, dt_table {len(table)}, "
+          f"sha256 {hashlib.sha256(img).hexdigest()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

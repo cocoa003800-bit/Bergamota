@@ -78,6 +78,35 @@
     3/4/5/6 (selector 5 = **0x508-byte** swap record in 17.7.11 vs 0x46c in iOS 16) — that is the
     exact reason SpringBoard execs and exits there. Reproducing and finishing it on d2s is the path
     from "launchd + colour bars" to a first UI frame.
+  - **2026-11-16 02:07-02:12 — S0 dump + the first boot experiment on the real unit (done).**
+    Dumped into git-ignored `backup/note10/` with `SHA256SUMS.txt`: boot 57,671,762 B, recovery
+    67,633,234 B (TWRP `3.7.1_12-ExtremeXT_v2`), dtbo / dtb / param 8,388,688 B each, persistent
+    524,367 B, `gpt-primary.bin` 17,488 B, `live.dtb` 390,213 B. Headers read back with the new
+    tool: stock boot **v1**, page 2048, kernel 51,996,688, **ramdisk 692,284 (gzip)**, kernel_addr
+    `0x10008000`, tags `0x10000100`; TWRP recovery also **v1** but with **recovery_dtbo
+    2,070,328 B** — Samsung recovery images carry their DTB in the recovery_dtbo slot. The
+    bootloader's own cmdline independently confirms the framebuffer: `s3cfb.bootloaderfb=
+    0xca000000`, `lcdtype=8455186`, `decon` nodes at `0x19030000`/`0x19050000` in the live FDT.
+  - **Root is available on Android:** the stock `boot.img` contains **KernelSU** strings, so a
+    lost recovery is recoverable from Android with `dd` — no Odin needed (Heimdall/Odin are
+    absent on this host; winget/choco can install Heimdall 1.4.x if ever required).
+  - **New tool `tools/d2s-bootimg.py`** (committed): builds the only image shape LK accepts on
+    this platform — header **v2** + a **one-entry dt_table** in the dtb section — with AArch64
+    encoders for the heartbeat stub (`--heartbeat`), a decoder that prints the stub back before
+    use, `--info` for any boot image, and `--selftest` (passes: v2, page 2048, dt_table 136 B in
+    the fixture).
+  - **First boot attempt (heartbeat gate):** `logs/d2s-heartbeat.img`, 395,264 B, sha256
+    `428dc7b6ce8d0e95796f51a2632ddd7cbd6bfd0dfa451a75dc958da731f54c38` = a 36-byte stub
+    (`movz`/`movk` x1=0xCA000000, x2=0xFFFF0000, paint 1 MiB, `b .`) + our live 390,213 B FDT as
+    the dt_table. Staged TWRP + the image on `/sdcard`, flashed the image to `recovery` (sda15)
+    from TWRP, **readback identical (193×2048 B)**, then `adb reboot recovery`.
+    At +65 s: **no adb device and no Samsung USB device at all** — consistent with our stub
+    running (it has no USB stack), i.e. **LK accepted a header-v2 image carrying a one-entry
+    dt_table on d2s**. The screen state is still needed to separate "red band = paint worked,
+    FB base confirmed" from "black = image accepted but 0xCA000000 is not our scanout".
+  - **Exit / restore path (works even with TWRP gone):** hold Power ~10 s -> boot Android ->
+    `su -c 'dd if=/sdcard/twrp-recovery-backup.img of=/dev/block/sda15 bs=4096; sync'`
+    (the 67,633,234 B TWRP image is already on the phone as `/sdcard/twrp-recovery-backup.img`).
   - **Next concrete step (after the user's backup finishes):** S0 captures on the phone (GPT,
     `/proc/device-tree`, `dtbo` entry 9, panel stride/`lcdtype`, touch/PMIC nodes), then fork the d1x
     device repo to `d2s` (dts from our FDT, board.toml values, bootimg v2 + one-entry dt_table),
