@@ -102,8 +102,23 @@
     from TWRP, **readback identical (193×2048 B)**, then `adb reboot recovery`.
     At +65 s: **no adb device and no Samsung USB device at all** — consistent with our stub
     running (it has no USB stack), i.e. **LK accepted a header-v2 image carrying a one-entry
-    dt_table on d2s**. The screen state is still needed to separate "red band = paint worked,
-    FB base confirmed" from "black = image accepted but 0xCA000000 is not our scanout".
+    dt_table on d2s**. The user then reported what was on the screen: **a `DTH` error banner with
+the phone dropped into download mode**, i.e. LK read the dt_table and refused it — the same
+    `[DTH] dt table header check fail` the d1x record notes for a header-v1 image without a DT. The
+    stub was never reached, so this was a packaging rejection, not a code fault.
+  - **Why it was rejected (working hypothesis, one concrete delta).** The d1x image LK accepted
+    carried a **376 KiB dt_table = 385,024 B = exactly 188 x 2048**, i.e. a whole number of flash
+    pages; ours was 390,280 B. `tools/d2s-bootimg.py` now pads `dt_table.total_size` up to a
+    multiple of the page size and grew `--mode {v2, v2rdtbo, v1rdtbo}` (the last one is how every
+    Samsung recovery image on this phone is built: header v1 + `recovery_dtbo`). Rebuilt:
+    `logs/cand-v2-aligned.img` (sha256 `7d7311e4…`, 391,168 B table), `cand-v2rdtbo.img`
+    (`95c6eeca…`, both slots), `cand-v1rdtbo.img` (`a435e7f6…`).
+  - **Heimdall is now installed** (winget `BenjaminDobell.Heimdall` 1.4.0,
+    `…/WinGet/Packages/BenjaminDobell.Heimdall_*/Heimdall Suite/heimdall.exe`, use from its own
+    directory for the DLLs). `heimdall detect` runs and libusb initialises, but no Samsung device
+    was enumerated at that moment; the bundled `Drivers/zadig.exe` (needs admin) is what binds the
+    download-mode interface to WinUSB. Once that binding exists, a failed candidate can be
+    replaced from download mode in one command instead of a round trip through Android.
   - **Exit / restore path (works even with TWRP gone):** hold Power ~10 s -> boot Android ->
     `su -c 'dd if=/sdcard/twrp-recovery-backup.img of=/dev/block/sda15 bs=4096; sync'`
     (the 67,633,234 B TWRP image is already on the phone as `/sdcard/twrp-recovery-backup.img`).

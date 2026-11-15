@@ -42,8 +42,14 @@ def pad(data, page=PAGE):
     return data if rem == 0 else data + b"\x00" * (page - rem)
 
 
-def build_dt_table(dtbs, page=PAGE):
-    """One-entry-per-dtb table exactly as libufdt/AOSP expects."""
+def build_dt_table(dtbs, page=PAGE, align=True):
+    """One-entry-per-dtb table exactly as libufdt/AOSP expects.
+
+    align=True pads total_size up to a whole flash page. The d1x image that LK accepted
+    carried a 376 KiB dt_table (= exact multiple of 0x800); ours was 390,280 B and LK
+    answered "[DTH] dt table header check fail", so the alignment is treated as part of
+    the contract here.
+    """
     count = len(dtbs)
     entries_off = DT_HDR_SIZE
     blobs_off = DT_HDR_SIZE + count * DT_ENTRY_SIZE
@@ -53,14 +59,22 @@ def build_dt_table(dtbs, page=PAGE):
         entries += struct.pack("<IIIIIIII", len(blob), blobs_off + len(blobs), i, 0, 0, 0, 0, 0)
         blobs += pad(blob, 4)
     total = blobs_off + len(blobs)
+    if align:
+        total = ((total + page - 1) // page) * page
+        blobs += b"\x00" * (total - (blobs_off + len(blobs)))
     header = struct.pack("<IIIIIIII", DT_TABLE_MAGIC, total, DT_HDR_SIZE,
                          DT_ENTRY_SIZE, count, entries_off, page, 0)
     return header + entries + blobs
 
 
-def build_bootimg_v2(kernel, dt_table, cmdline=b"", name=b"d2s", page=PAGE):
+def build_bootimg(kernel, dt_table, mode="v2", cmdline=b"", name=b"d2s", page=PAGE):
+    """mode: 'v2' (dtb section), 'v2rdtbo' (both slots), 'v1rdtbo' (TWRP-shaped: v1 +
+    recovery_dtbo only, which is how every Samsung recovery image on this phone is built)."""
+    raw_kernel = kernel
     kernel = pad(kernel, page)
     dtb_section = pad(dt_table, page)
+    version = 1 if mode == "v1rdtbo" else 2
+    hdr_len = HDR_V1 if version == 1 else HDR_V2
     hdr = bytearray(HDR_V2)
     hdr[0:8] = ANDROID_MAGIC
     struct.pack_into("<I", hdr, 8, len(kernel.rstrip(b"\x00")) if kernel.strip(b"\x00") else len(kernel))
@@ -76,12 +90,21 @@ def build_bootimg_v2(kernel, dt_table, cmdline=b"", name=b"d2s", page=PAGE):
     struct.pack_into("<I", hdr, 44, 0)          # os_version
     hdr[48:48 + min(16, len(name))] = name[:16]
     hdr[64:64 + min(512, len(cmdline))] = cmdline[:512]
-    struct.pack_into("<I", hdr, 1632, 0)        # recovery_dtbo_size
-    struct.pack_into("<Q", hdr, 1636, 0)        # recovery_dtbo_offset
-    struct.pack_into("<I", hdr, 1644, HDR_V2)   # header_size
-    struct.pack_into("<I", hdr, 1648, len(dt_table))   # dtb_size
-    struct.pack_into("<Q", hdr, 1652, DTB_ADDR)        # dtb_addr
-    return bytes(hdr) + bytes(page - HDR_V2) + kernel + dtb_section
+    rdtbo_off = page + len(kernel) if mode in ("v1rdtbo", "v2rdtbo") else 0
+    struct.pack_into("<I", hdr, 1632, len(dt_table) if rdtbo_off else 0)   # recovery_dtbo_size
+    struct.pack_into("<Q", hdr, 1636, rdtbo_off)                          # recovery_dtbo_offset
+    struct.pack_into("<I", hdr, 1644, hdr_len)                            # header_size
+    if version == 2:
+        struct.pack_into("<I", hdr, 1648, len(dt_table))                  # dtb_size
+        struct.pack_into("<Q", hdr, 1652, DTB_ADDR)                       # dtb_addr
+    # kernel_size must stay the true payload length (we stored the padded block below)
+    struct.pack_into("<I", hdr, 8, len(raw_kernel))
+    out = bytes(hdr) + bytes(page - hdr_len) + kernel
+    if mode in ("v1rdtbo", "v2rdtbo"):
+        out += dtb_section
+    if mode == "v2":
+        out += dtb_section
+    return out
 
 
 def parse(path):
@@ -206,8 +229,9 @@ def selftest():
     dsize, doff = struct.unpack_from("<II", table, eoff)
     assert dsize == len(fdt), "entry size"
     assert table[doff:doff + dsize] == fdt, "entry payload"
+    assert len(table) % PAGE == 0, ("dt_table must be page aligned", len(table))
     stub = b"\x1f\x20\x03\xd5" * 8          # 8x NOP as a stand-in payload
-    img = build_bootimg_v2(stub, table, cmdline=b"d2s-test", name=b"d2s")
+    img = build_bootimg(stub, table, mode="v2", cmdline=b"d2s-test", name=b"d2s")
     open("logs/d2s-selftest.img", "wb").write(img) if False else None
     info, data = (None, img)
     # parse from memory: write to a temp file to exercise the reader end to end
@@ -249,6 +273,11 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--heartbeat", action="store_true",
                     help="use the built-in paint-the-framebuffer stub instead of --kernel")
+    ap.add_argument("--mode", default="v2", choices=["v2", "v2rdtbo", "v1rdtbo"],
+                    help="image shape: v2 dtb section (d1x-proven), v2 + recovery_dtbo, or "
+                         "v1 + recovery_dtbo (how TWRP is built)")
+    ap.add_argument("--no-align-dt-table", action="store_true",
+                    help="do not pad the dt_table to a flash page (LK refused that shape once)")
     a = ap.parse_args(argv)
 
     if a.selftest:
@@ -257,12 +286,13 @@ def main(argv=None):
         stub = heartbeat_stub()
         for i, d in enumerate(decode_stub(stub)):
             print(f"   +0x{i*4:02x}  {d}")
-        tables = build_dt_table([open(a.dtb, "rb").read()])
-        img = build_bootimg_v2(stub, tables, cmdline=a.cmdline.encode(), name=a.name.encode())
+        tables = build_dt_table([open(a.dtb, "rb").read()], align=not a.no_align_dt_table)
+        img = build_bootimg(stub, tables, mode=a.mode, cmdline=a.cmdline.encode(),
+                            name=a.name.encode())
         with open(a.out, "wb") as f:
             f.write(img)
-        print(f"{a.out}: {len(img)} bytes (stub {len(stub)}, dt_table {len(tables)}) "
-              f"sha256 {hashlib.sha256(img).hexdigest()}")
+        print(f"{a.out}: mode {a.mode}, {len(img)} bytes (stub {len(stub)}, dt_table {len(tables)}, "
+              f"page-aligned {not a.no_align_dt_table}) sha256 {hashlib.sha256(img).hexdigest()}")
         return 0
     if a.info:
         info, _ = parse(a.info)
@@ -279,8 +309,8 @@ def main(argv=None):
     if struct.unpack_from(">I", dtb, 4)[0] != len(dtb):
         raise SystemExit(f"{a.dtb}: totalsize {struct.unpack_from('>I', dtb, 4)[0]} != file {len(dtb)} "
                          "(truncated capture?)")
-    table = build_dt_table([dtb])
-    img = build_bootimg_v2(kernel, table, cmdline=a.cmdline.encode(), name=a.name.encode())
+    table = build_dt_table([dtb], align=not a.no_align_dt_table)
+    img = build_bootimg(kernel, table, mode=a.mode, cmdline=a.cmdline.encode(), name=a.name.encode())
     with open(a.out, "wb") as f:
         f.write(img)
     print(f"{a.out}: {len(img)} bytes, kernel {len(kernel)}, dt_table {len(table)}, "
