@@ -158,6 +158,20 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     stub that paints, waits **8 s on CNTPCT (26 MHz, ticks 208,000,000)** and issues **PSCI
     SYSTEM_RESET (0x84000009)** via `smc #0`. That makes "did LK jump to us?" observable without
     the display: the phone will power-cycle every 8 s if and only if our code ran.
+  - **GATE RESULT (2026-11-16, on hardware): LK accepts the big-endian image and jumps to it.**
+    After the cable was replaced every Odin write succeeded, so `ap4`/`ap5` finally ran. `ap5`
+    carries a 76-byte stub: paint 1 MiB at `0xCA000000`, read `CNTPCT_EL0`, wait 208,000,000 ticks
+    (8 s at 26 MHz), then **PSCI SYSTEM_RESET (0x84000009) via `smc #0`**. The phone **power-cycled
+    exactly once** -- the stub ran, so the bootloader handed control to our payload. Combined with
+    the DTH -> UFDT -> jump sequence, the chain is: dt_table header (big-endian) accepted, DT
+    applied, control transferred.
+    What is NOT proven: the framebuffer. Neither `ap4` (v1 + recovery_dtbo) nor `ap5` changed the
+    screen -- it keeps showing LK's last frame (`UFDT`), which is what a bootloader that blanks the
+    panel before the jump looks like. So `0xCA000000` + "write and it appears" (the d1x heartbeat)
+    does **not** hold on d2s without programming DECON/DSIM ourselves. That is BootShim's job, i.e.
+    it needs the EDK2 toolchain that this host still lacks.
+    Operational lesson: Odin failures here were **the cable**, not the images or the driver. With a
+    good cable, plain `.tar` + exact-size member writes PASS every time (ap2, ap3, ap4, ap5).
   - **Odin on this host accepts plain `.tar` and rejects `.tar.md5` (observed 2026-11-16).** The
     TWRP restore only succeeded when `ap3-twrp.tar` (no appended md5) was used; both
     `recovery.tar` and the `.tar.md5` variant failed at `__XmitData_Write` / `RQT_CLOSE !!` /
