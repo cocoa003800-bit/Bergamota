@@ -217,6 +217,23 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     clone's `BootShim/Makefile` points `OBJCOPY` at `zig objcopy`. `SiliciumPkg/Extra.fdf.inc`
     references a prebuilt-binary INF (`ufpdevicefw`) that trips the GenSec issue above and is
     commented out for d2s. Building through a `subst X:` drive keeps the paths short.
+  - **Build-to-flash automation (2026-11-16).** `tools/d2s-pipeline.sh` maps a `subst` drive, builds
+    UEFI for d2s, checks the resulting `Mu-d2s.img` with the boot-header/DT-table parser and (with
+    `--flash`) hands it to `tools/d2s-flash.sh`, which refuses to write unless a device is in TWRP,
+    pushes the image, `dd`s it to `/dev/block/by-name/recovery`, verifies the readback hash and
+    reboots. `tools/d2s-restore-twrp.sh` puts the stock recovery back from the on-phone backup.
+    `tools/d2s-readlog.py` decodes build logs as cp949, because EDK2 writes child output in the
+    console code page (forcing UTF-8 crashes it on nmake's Korean text).
+  - **The remaining build blocker is section generation.** Module makefiles emit `GenSec -s
+    EFI_SECTION_PE32 -o $(FFS_OUTPUT_DIR)\$(MODULE_GUID)SEC2.1.pe32 ...` unqualified, and nmake
+    reports `U1077 ... '0x1'` for roughly ten modules. Standalone the same command succeeds (dirs
+    exist, shim or no shim), and a single module's `nmake tbuild` succeeds with WORKSPACE set, so
+    the failure depends on the environment stuart gives the module build. `tools/d2s-secwrap.c`
+    (a GenSec wrapper that creates output dirs and can trace invocations) is installed over
+    BaseTools' GenSec.exe by `PlatformPreBuild`, but the trace shows the wrapper is never reached
+    from inside the build, so something else is resolving `GenSec` there. Next step: log the module
+    build's PATH (or build BaseTools from Mu_Basecore source so the tree's own Python autogen and
+    GenSec agree).
   - **Odin on this host accepts plain `.tar` and rejects `.tar.md5` (observed 2026-11-16).** The
     TWRP restore only succeeded when `ap3-twrp.tar` (no appended md5) was used; both
     `recovery.tar` and the `.tar.md5` variant failed at `__XmitData_Write` / `RQT_CLOSE !!` /
