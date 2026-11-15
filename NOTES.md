@@ -147,6 +147,21 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     `dtb/d2s-live.dts` (505,343 B, git-ignored) — the input for the device repo's `dts/d2s.dts`.
     `port/d2s/board.toml` is the first cut of that profile: measured values only, TODO for the
     defconfig, the `d2sPkg` DSC, the DT choice and the PSCI conduit.
+  - **Odin on this host accepts plain `.tar` and rejects `.tar.md5` (observed 2026-11-16).** The
+    TWRP restore only succeeded when `ap3-twrp.tar` (no appended md5) was used; both
+    `recovery.tar` and the `.tar.md5` variant failed at `__XmitData_Write` / `RQT_CLOSE !!` /
+    `Complete(Write) operation failed`. Two independent causes were fixed, so only reproduce the
+    working combination: **exact-size member** (82 B dd-stderr stripped) + **plain `.tar`**.
+    Files that exist and are known-good shapes: `logs/odin/ap1-heartbeat.tar` (390 K, our merged
+    live DT), `logs/odin/ap2-heartbeat-dtb.tar` (240 K, Samsung's own dtb table),
+    `logs/odin/ap3-twrp.tar` (64 M, TWRP restore — this one is proven on hardware).
+  - **Heartbeat boot #2 (big-endian dt_table) reached a different end state than #1.** Flashed
+    from TWRP: `dd if=/sdcard/cand1.img of=/dev/block/by-name/recovery` (395,264 B, readback
+    identical), then `adb reboot recovery`. At +30 s there is **no adb device and no Samsung USB
+    device** -- unlike the little-endian attempt, LK did **not** fall back to download mode, which
+    is the expected signature of our stub running (it has no USB stack). The screen state is the
+    remaining unknown, and it decides the next step (red band = gate passed and `0xCA000000` is
+    the scanout; black = image accepted but the paint is not visible; logo/DTH = still rejected).
   - **The dump files carry 82 bytes of `dd` stderr (found 2026-11-16, cost a failed flash).** The
     partition dumps were taken with `adb exec-out 'dd ...' > file`, so dd's summary line landed in
     the file: `dump = partition + 82 B` for BOTH `boot` (57,671,762 vs 57,671,680) and `recovery`
