@@ -1,6 +1,107 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
-## >>> garnet target added (branch `garnet`, 2026-10-27): Redmi Note 13 Pro 5G <-> iOS hackintosh <<<
+## >>> TARGET CHANGE (2026-11-15, user): Galaxy Note 10 **Exynos 9825** <<<
+
+* **Decision:** the target device is now the Galaxy Note 10 family with **Exynos 9825**
+  (SM-N970F/N or SM-N975F/N; LineageOS `d1`/`d2s`, pmOS `samsung-d1s`/`d2s`) instead of
+  garnet / SM7435. Recorded with full reasoning in `docs/NOTE10_EXYNOS_TARGET.md`.
+* **This is not a rename — it replaces the boot chain.** Exynos has no Qualcomm ABL and no
+  fastboot: iROM -> BL1 -> BL2 -> `sboot` (Samsung LK-derived, ODIN Download mode) ->
+  boot.img. Enxerto's entry contract (MMU state, memory map, FDT hand-off from ABL) is
+  undefined for `sboot` and must be reverse-engineered from the phone's own BL image
+  before loader code can be trusted. **[Superseded the same day by the UPDATE below: this path
+  is published prior art (ios-galaxy-s8, Scion, UniXNU-d1x), not new reverse engineering.]**
+* **What dies:** the whole fastboot path (`fastboot boot`, `bergamota-flash.py` delta
+  flashing), the Qualcomm UFS/PMIC/MDP-display/touch drivers (no Exynos equivalent exists in this
+  tree), the XNU machine config, and the
+  Xiaomi quota tooling (`tools/mi-token-dump.py`, `copy-token.bat`, `token.txt`) — the last
+  ones simply become moot; there is no quota race on Samsung, just OEM unlock + a 7-day
+  VaultKeeper wait + a data wipe.
+* **What survives:** `tools/renegade` in full (PAC strip, HFS+ root build, ad-hoc re-sign,
+  FIPS rehmac), the ADT/payload concept, the boot-UI render framework and host tests, the
+  overlay coach, and the recovery discipline. The PAC conclusion is unchanged and simpler:
+  A75/A55 are ARMv8.2-A with no pointer authentication, Mongoose M4 has none published, so
+  the full strip stays correct (verify with a CPU feature probe in M0).
+* **Two facts that decide the schedule, both verified 2026-11-15:** (1) postmarketOS lists
+  `samsung-d1s`/`d2s` as unsupported — there is **no mainline Exynos 9825 DTS**, only
+  Samsung's GPL kernel and the LineageOS trees; (2) the GPU is **Mali-G76 MP12**, so the
+  Adreno/freedreno/Mesa stack in `gpu/` has no counterpart and accelerated rendering would
+  be new research, while CPU rendering is unaffected.
+* **Unlock price (one-way):** OEM unlocking -> Download mode -> Volume Up -> data wipe; the
+  first custom binary flash trips **KNOX permanently** (Samsung Pay/Pass, Secure Folder,
+  banking apps), warranty void. Treat the phone as dedicated hardware.
+* **UPDATE 2026-11-15 (same day, user pointed at the evidence): route B confirmed, first-pass
+  pessimism corrected.** Prior art exists for this exact SoC, so the job is a **port onto an
+  Exynos 9825 base**, not a from-scratch bring-up. See `docs/NOTE10_EXYNOS_TARGET.md` §2-§6.
+  - `KosugiYukina/UniXNU-d1x` (Note 10 5G SM-N971N, **Exynos 9825**): UEFI + prelinked XNU +
+    Exynos UFS + APFS root + framebuffer scanout, launchd + 64 processes, no panic in 300 s runs;
+    SpringBoard execs and exits because the legacy IOMobileFramebuffer never serves selectors
+    3/4/5/6. Record with every constant: <https://unixnu.com/devices/d1x>.
+  - r/hackios "iOS 16.7 booted on Galaxy Note10+" (2026-10-30) — our device family already boots.
+  - `Floppikrob/ios-galaxy-s8` (Exynos 8895): S-Boot -> loader in BOOT -> XNU -> iOS 16.7 lock
+    screen; the Samsung S-Boot template (ramoops, S6SY761 touch, ALIVE keys, Exynos UFS).
+  - `Scion-Project/scion-kernel`: Exynos 9810 S9 boots iOS 16.5 — one generation below us.
+  - `wardevsa/ios-a5xelte` `herolte` (Exynos 8890 S7): **real GPU acceleration on Mali-T880 via
+    Mesa/Panfrost + EAGL bridge** — so the earlier "GPU would be new research" line is withdrawn;
+    Mali-G76 (Bifrost) is better supported by Panfrost than T880.
+  - **Two retractions:** (a) "no fastboot" is not a blocker — nobody in this lineage uses it; the
+    install loop is a recovery image written from TWRP/Android over adb (UniXNU flashes over adb
+    and powers off so the operator presses power once), so `enxerto/`'s fastboot delta path is
+    simply not part of this target; (b) "no mainline DTS" stays true for upstream Linux, but the
+    d1x record plus LineageOS `d2s` (kernel 4.14, Linux4) and the Ubuntu Touch `d2s` port supply
+    the hardware constants instead.
+  - **Verified 9825 constants to reuse (d1x record):** boot header **v2**, page 0x800,
+    `kernel_offset 0x10008000`, `tags_offset 0x10000100`; a **one-entry dt_table is mandatory**
+    (v1 without it fails `[DTH] dt table header check fail`); GOP framebuffer **0xCA000000**
+    (BootShim paints it red as a heartbeat); **GIC-400 (GICv2)** dist 0x10101000 / cpu 0x10102000 /
+    virt 0x10106000; **26 MHz** timebase; MPIDR A55 0x0-0x3, A75 0x4-0x5, **M4 0x100-0x101**;
+    Exynos UFS at **0x13D60000** (HS-GEAR4, 2 lanes, 4096-byte LBA); 12 GB non-contiguous (2 GiB
+    below 4 GiB + 10 GiB at 0x880000000, ADT declares only the low window); GPT 37 entries with
+    4096-byte logical blocks. d1x LBA numbers are **not** ours to copy — re-read on d2s.
+  - **Base decision:** UniXNU-d1x (same SoC, UEFI path) as the platform base + ios-sweet/
+    ios-galaxy-s8 lineage for the iOS 16 shim and log discipline; Scion `starlte` for S-Boot and
+    cluster sequencing. `enxerto/` is retired for this target (it is a Qualcomm ABL loader).
+  - **The d1x device repo is now on disk** for reading: `research/unixnu-d1x/` (shallow clone, 857 KB,
+    BSD-2-Clause-Patent; `research/` is git-ignored). It carries `porting.toml` (authoritative record),
+    `board.toml`/`board.v28.toml`, `dts/d1x.dts`, `configs/d1x_defconfig`, `patches/xnu/`, `scripts/`
+    and `reports/{v28-boot.log,v28-manifest.md,v28-state.json}`. Windows needed
+    `git -c core.longpaths=true` (the workspace path is past 260 chars) — same trap as the Mi Unlock
+    tool earlier.
+  - **d1x facts that do NOT transfer to d2s:** panel is **S6E3HA9 1080×2280 @60 Hz stride 4320**
+    (ours is 3040×1440); touch `sec_ts` HSI2C 0x104B0000 @0x48 and S Pen on i2c-9 @0x56 (confirm from
+    our DT); the storage windows carved from userdata give **VAR only 32 MiB and launchd hits ENOSPC**
+    — carve a real VAR/Data window for d2s instead of copying it. Also: kernel declares **max_cpus 4
+    of 8** (M4 cluster not up), only the low ~2 GiB of DRAM is declared, and the **iOS 17.7 Metal
+    plugin model was falsified in six boots** — the evidence-backed GPU route is EAGL→OSMesa (Scion,
+    iOS 16.5), not the Metal plugin.
+  - **Highest-value inherited target:** d1x's v200 patch implements IOMobileFramebuffer selectors
+    3/4/5/6 (selector 5 = **0x508-byte** swap record in 17.7.11 vs 0x46c in iOS 16) — that is the
+    exact reason SpringBoard execs and exits there. Reproducing and finishing it on d2s is the path
+    from "launchd + colour bars" to a first UI frame.
+  - **Next concrete step (after the user's backup finishes):** S0 captures on the phone (GPT,
+    `/proc/device-tree`, `dtbo` entry 9, panel stride/`lcdtype`, touch/PMIC nodes), then fork the d1x
+    device repo to `d2s` (dts from our FDT, board.toml values, bootimg v2 + one-entry dt_table),
+    fix the absolute `/opt/unixnu/...` archive paths, and run the 300 s loop from `recovery`.
+  - **Gate changed:** no longer "reverse-engineer sboot"; now "build a `d2s` recovery image with
+    header v2 + one-entry dt_table from our own live FDT, BootShim heartbeat at 0xCA000000, and
+    pull the 300 s checkpoint log" — nothing goes to `boot` before that works.
+  - **Unit facts (live, 2026-11-15):** SM-N976N, `d2s`, TWRP running, already unlocked, KNOX
+    untripped at read time, bootloader N976NKSU2HXJ2 (SW REV 2, rp=2), `dtbo_idx=9`, 12 GB,
+    partitions boot=sda14/dtbo=sda13/dtb=sda12/param=sda4/persistent=sda19 with a separate
+    `recovery`. Dumping is **deferred**: the user is running their own backup and told us not to
+    touch the device until it finishes.
+  - **Codename ambiguity (settle in S0):** the unit is 5G (SM-N976N) and the TWRP device tree maps
+    the Korean 5G Note 10+ to `d2xks` (`d2x` intl), yet the running recovery says `d2s`. Name the
+    device repo from the bootloader/live device tree identity, not from TWRP's build config.
+* **Open routes (user to choose):** A = keep the iOS goal on an unlockable Qualcomm device
+  with fastboot + mainline assets (SM8150 is the smallest step up and keeps the Adreno GPU
+  path); B = proceed on Exynos 9825 as bootloader research, starting with the §6 Stage 0
+  captures; C = hold garnet, whose only blocker was Xiaomi's server-side binding maintenance.
+* **Not done / not verified:** no code was retargeted, nothing was unlocked, nothing was
+  flashed, and no device was touched this session — the phone's model suffix, CSC and SW REV
+  are still unread.
+
+## >>> OLD TARGET (superseded 2026-11-15): garnet added 2026-10-27, Redmi Note 13 Pro 5G <-> iOS hackintosh <<<
 
 * **What:** port the Bergamota boot chain (stock ABL -> custom bootloader -> xnu-11215 ->
   Renegade-patched iOS 18 root in userdata) from beryllium/SDM845 onto garnet / SM7435-AB
@@ -64,12 +165,13 @@
   (UDP localhost:5077; TTL auto-drops stale text so a past step cannot linger).
   Also `tools/garnet-gate.py` (same day): phase-gate script that blocks backup/recovery/
   boot/flash steps without (in order) the fastboot ROM staged, a verified backup/, an
-  unlocked garnet fastboot device (product checked >30 % battery), and verbatim
+  unlocked garnet  fastboot device (product checked >30 % battery), and verbatim
   `--yes-i-understand` + a number-free plan file for flash — making a destructive
   mistake procedurally impossible rather than instructed-against. Gate selftest:
   py_compile OK; backup/flash phases correctly NO-GO on the empty host; flash correctly
   refuses without --plan/--yes-i-understand. Overlay selftest: window + UDP send->text
-  swap->close all OK (ran on the host's live display).
+  swap->close all OK (ran on the host's live display).  [2026-10-29 note: overlay
+  placement later broke; see the 2026-10-29 unlock-progress section above.]
 * **Overlay round 2 (2026-10-27, user-driven):** host is 2 monitors (Windows primary
   1920x1080 at 0,0 = enum 0; secondary 1280x720 at +1920,+0 = enum 1,
   tools/overlay-monitors.py). (1) countdown/timer messages now RED (#ff3b30, 44pt
@@ -84,13 +186,113 @@
   py.exe/python.exe/pythonw.exe from a real .ps1 file only);
   overlay writes its mapped position to logs/overlay-pos.log (unverified placement is
   a guess, log is the fact). find-overlay.ps1 removed (superseded).
+* **Mi Unlock no-response diagnosis (2026-10-28, live adb + host checks, user: "Unlock click does nothing"):** the click happens while the phone sits in the normal-boot state, but the Mi Unlock tool reacts only to a fastboot-mode device logged into the SAME Mi account, with its own driver check run first (XDA-verified guide on POCO X6 `dew` — same SM7435 platform, Mar 2025: run the tool, log in via QR if the captcha blocks, Settings > Driver Check while the phone is in fastboot, then Unlock; first successful click returns a 72h/168h wait — NO "Add device" re-bind during it). Host/device evidence: `sys.oem_unlock_allowed = 0` and `oem_unlock_allowed` global setting null (the Developer-options "OEM unlocking" toggle was never enabled — it must be switched manually in the UI); `flash.locked=1` as before; no Mi/fastboot-filtered inf is installed on Windows (only old Google android_winusb from 2016/2009, no Xiaomi driver) so the tool has nothing to talk to until its own Driver Check runs; tool window not found among running windows (closed or under a localized title).
+
+* >>> Unlock progress (2026-10-29, live Mi Unlock 7.6 + community + fastboot):
+  - Mi Unlock tool reached Xiaomi's server (real progress vs the earlier "click does
+    nothing"): first attempt failed code 1004 (infra-side), after re-binds it now fails
+    **20031 "Please add your account in Settings > Developer options > Mi Unlock
+    status"** — i.e. the ONLY blocker left is the phone-side <Add account & device>
+    binding, which cannot be done in fastboot (the tool's own "device will clear user
+    data" warning text is the documented unlock-time wipe, expected).
+  - Community app petition: the reported "retry date moves +1 day every press" is the
+    DAILY QUOTA race, not a personal penalty: permission is granted to a limited number
+    of accounts per day, the shown date is just the next 00:00 GMT+8 reset (Beijing) =
+    **01:00 KST**, and each day's quota is typically consumed within seconds (XDA POCO
+    X6 guide 4726413: click a few ms before China 12:00 AM, account >=30 days old;
+    quota error can also be a transient glitch — check <Add device> right after).
+  - Host-side tool fix: Mi Unlock 7.6's driver installer failed with
+    "MiUSBDriver.exe 를 찾을 수 없습니다" because the tool mangles the Freebuff
+    workspace's deep hash path; tool tree copied verbatim to **C:\miunlock7** (robocopy
+    /E, MiUSBDriver.exe verified present) — run it from there.
+  - fastboot diag (read-only, device 1c4af65b): product garnet, variant SM_ UFS,
+    unlocked no, current-slot a, battery-soc-ok yes, crc 1; model/security/anti-version
+    not exposed by ABL getvar. Full diag loop recorded live this date.
+  - Overlay host fix (this session): Tk '-fullscreen' snaps the window to the PRIMARY
+    monitor when mapped regardless of prior geometry (pos-logged x=0 three times,
+    secondary screenshots without text); -fullscreen usage removed (plain geometry +
+    topmost), and monitor picking is now x-coord-based (_pick_monitor: n==1 -> largest
+    x). Pending visual re-verify with the user before the next instruction round.
 * **What the user must do next (host/device, cannot be automated from here):**
   1) Mi Community (Global) unlock petition + 168h wait + Mi Unlock Tool (Windows)
   — docs/GARNET_UNLOCK.md; 2) docs/GARNET_RECOVERY.md §2 baseline captures;
   3) boot a garnet OrangeFox/TWRP build once (RAM-boot is fine) and run
   tools/backup-garnet.sh; 4) pull stock boot_a/boot_b and vendor_boot(_a/_b) so
   bootimg-inspect.py can pin header version + DTB location.
+* **HyperOS 2 bypass survey (2026-10-30, web-verified, user question: "HyperOS 2
+  bypass is unknown? really"):** the whole fake-binding PoC class (MlgmXyysd's
+  Xiaomi-HyperOS-BootLoader-Bypass 2023 -> officiel MiBypassTool -> HyperSploit) is
+  DEAD: they forge the phone-side bind request (ROM string spoofed to MIUI 14,
+  mobile data off so no fresh server signature check), but Xiaomi moved the bind to
+  RSA requests with an unknown private key and now rejects forgeries (error 30001
+  "forced account qualification" / 86015 server-reject). Authoritative endpoint of
+  the class: HyperSploit README (updated 2026-08-24) states verbatim "This exploit
+  has been patched on newer HyperOS 2 and completely on HyperOS 3 onwards. The
+  project will no longer be maintained, and new issues will be ignored. I am not
+  aware of any other exploits that would help, so there is no fix." Our build
+  OS2.0.206.0.VNRMIXM (Dec-2025 vendor security) sits in the "newer HyperOS 2"
+  patched band. Downgrade to MIUI 14 = impossible on a locked BL (anti-rollback,
+  chicken-and-egg). Remaining real lever: win the daily Community quota race
+  01:00 KST (already documented), then the 72h/168h wait + Mi Unlock Tool.
 
+* **User pivoted to quota-race automation (2026-10-30, live):** following the droidwin
+  HyperOS 3 "Avoid Quota Limit Reached" method (XDA Senior Member Nobeta's script;
+  droidwin.com/unlock-bootloader-on-xiaomi-hyperos-3-without-community-app). DIFFERENT
+  from the dead class above: it automates the LEGIT community petition via captured
+  account session cookies (new_bbs_serviceToken from Firefox + popRunToken from Chrome
+  via a bookmarklet), 4 tokens into token.txt, 4 script.py instances with timeshifts,
+  all firing at 00:00 Beijing = 01:00 KST against the same endpoint the Community app
+  uses. No credential forgery, no fake binding — risk is request-pattern risk-control
+  only. Device pre-checks (adb live 2026-10-30): OEM unlocking NOW ON
+  (sys.oem_unlock_allowed=1; was 0 on 10-28), SIM SKT loaded, Mi account present,
+  ro.mi.os.version.incremental  OS2.0.206.0.VNRMIXM unchanged. Host NTP verified concurrent to time.google.com within +0.014 s (inside the script's competition
+  window budget). Not yet run: awaiting user's script folder/tokens setup.
+* **Token mechanics verified against matedon/xiaomi_bypass_bootloader_unlock_quota
+  AutoJobs.py source (2026-10-30):** BOTH tokens are c.mi.com/global community-session
+  cookies produced by a full web login; AutoJobs reads them with Selenium
+  driver.get_cookies() (catches HttpOnly). The droidwin bookmarklet
+  (document.cookie.match(/popRunToken=...)) therefore CANNOT see HttpOnly cookies and
+  only works on the c.mi.com domain after a completed login — user's "Token not
+  found" needs: (a) Chrome DevTools Application->Cookies to check HttpOnly presence,
+  (b) Cookie Editor extension read instead of bookmarklet, (c) known XDA fallback:
+  Chrome tokens may be unobtainable — "the two from Firefox are enough" (new_bbs_serviceToken
+  into token.txt rows 1/3, Firefox popRunToken rows 2/4). Tokens expire with the
+  browser session: collect <=30 min before 00:00 Beijing. Search-source lineage:
+  XDA 4654009 (NOSS8 guide, GetTokens V2 by byBestix, NScript.py timing heart;
+  droidwin is a condensed copy) and matedon repo (AutoJobs.py automation with  best-
+  effort logout + randomized refresh to dodge behaviour-based risk-control).
+* **Token duplication report (user):** Firefox Cookie Editor shows new_bbs_serviceToken
+  and popRunToken with IDENTICAL values — plausible with the current community web
+  login (server sets one session token under both names); functionally fine for
+  NScript.py's 4-line token.txt (all lines = same account = 4 requests in the window;
+  the quota is per-account anyway). Do NOT paste the value into chat (it IS a
+  credential); verify shape locally and keep it only in token.txt.
+* **Token extraction tool (2026-10-30, live-tested on the host):**
+  tools/mi-token-dump.py reads the default Firefox profile's cookies.sqlite
+  (copied to a temp dir first; the live DB is lock-held), pulls
+  new_bbs_serviceToken + popRunToken (both HttpOnly=1, 192 chars, cookie expiry
+  ~7 days; ms-scale stamps normalised), writes [bbs,pop,bbs,pop] rows into
+  token.txt (--out DIR to target the NScript folder), and --clip pushes line 1
+  onto the Windows clipboard via PowerShell stdin (never argv). copy-token.bat =
+  double-click wrapper at the repo root. py_compile OK; live run verified
+  (--out logs: 4 rows, identical, prefix kept out of logs/PROSE). token.txt is
+  git-ignored (added to .gitignore).
+* **"The system is being upgraded. Please try again later." toast decoded
+  (2026-10-30, phone screenshot + web):** appears on the phone's Mi Unlock status
+  page (bottom toast, English). NOT a user-config error: per the official c.mi
+  error table (new-ams.c.mi.com/global/post/996369 and xiaomi-miui.gr's bootlocked
+  errors page verbatim), on the Redmi Note 13 SERIES this specific message maps to
+  Xiaomi server-side MAINTENANCE of the bootloader-unlock binding system for that
+  series ("wait patiently, page will be updated"). Corroborated by XDA thread
+  4752484 (2025-07-30, EXACT same device: Note 13 Pro 5G Global HyperOS 2.0.12 EU
+  build) where the toast fires on merely OPENING Mi Unlock status — factory reset,
+  SIM, mobile data, account, Find Device all normal. 20031 from the Mi Unlock tool
+  is consistent: the server is reachable; the PHONE-side add-account-and-device RPC
+  is what the series maintenance blocks. Plan unchanged: win the community quota
+  tonight (tokens ready), then the canonical release after grant (sign out ->
+  reboot -> sign in -> Find My Device -> Mi Unlock status -> Add account & device);
+  if the SAME toast persists after a granted permission, it is the series
+  maintenance — wait + escalate via the official community PM channel only.
 ### >>> END garnet section; below: 2026-10-26 state from the beryllium session <<<
 
 ## Agent handoff / active work (2026-10-15, latest)

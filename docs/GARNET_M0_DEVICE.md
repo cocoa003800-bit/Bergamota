@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-15** — the target is now Galaxy Note 10 / Exynos 9825. Kept for the
+> record of what a live-device M0 capture looked like. See `docs/NOTE10_EXYNOS_TARGET.md`.
+
 # garnet M0 — device facts verified 2026-10-27 (adb, live device)
 
 Data recorded from a live adb session. Source for every line: `adb shell getprop` /

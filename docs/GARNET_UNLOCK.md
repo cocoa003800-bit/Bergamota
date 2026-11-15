@@ -1,3 +1,7 @@
+> **SUPERSEDED 2026-11-15** — the target is now Galaxy Note 10 / Exynos 9825. Kept for the
+> record: this is the Xiaomi Community quota procedure that the current target does not
+> need. See `docs/NOTE10_EXYNOS_TARGET.md`.
+
 # Unlock procedure — garnet / 2312DRA50G (Global), HyperOS 2.0.206.0.VNRMIXM
 
 Policy verified by web research 2026-10-25×27 (c.mi.com / XDA garnet threads) against
