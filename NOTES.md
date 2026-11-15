@@ -197,6 +197,26 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     has no 3.9 build and pyyaml has no 3.15 wheel; `pip install -r pip-requirements.txt` then succeeds.
     `tools/d2s-uefi-build.cmd` wires PATH (LLVM, make, Python 3.12) plus vcvars64 and runs
     `build_uefi.py -d d2s`.
+  - **d2s UEFI build reaches module compilation (2026-11-16).** After the toolchain work the build
+    gets through package parsing, autogen and module compile/link (clang + lld-link emit many
+    `.efi`), then stops in BaseTools' section step: `error 7000: Failed to generate section`,
+    `NMAKE ... U1077 ... GenSec -s EFI_SECTION_DXE_DEPEX`. GenSec itself works when its output
+    directory already exists (verified: `GenSec -s EFI_SECTION_PE32` produced 443,908 bytes), and
+    fails with `GenSec: ERROR 0001: Error opening file for writing` when it does not — EDK2 does not
+    create `Build/<pkg>/<mode>_CLANGPDB/FV/Ffs/<GUID><NAME>/` on this BaseTools build, and the build
+    deletes `FV/` at start, so pre-creating the directory does not survive. Open questions: whether
+    the Mu-Basetools extdep is the right BaseTools for CLANGPDB here, or whether the FV path must be
+    shortened further. Workspace paths are long enough that git needed `core.longpaths=true`, which
+    is supplied through `GIT_CONFIG_GLOBAL=tools/toolchain/gitconfig`.
+  - **Mu-Silicium quirks hit while bootstrapping the build.** `git submodule update` cannot clone
+    here at all (`fatal: '$GIT_DIR' too big`), so submodules are fetched by
+    `tools/d2s-fetch-submodules.sh` (direct clone + checkout of the pinned commit) and the openssl
+    submodule is cloned to a short path and copied in. `d2sPkg/DeviceBuild.py` therefore returns no
+    required submodules. `build_uefi.py` compiles BootShim with GNU make, which cannot start a `.cmd`
+    (CreateProcess ignores PATHEXT) and this LLVM Windows package ships no `llvm-objcopy.exe`, so the
+    clone's `BootShim/Makefile` points `OBJCOPY` at `zig objcopy`. `SiliciumPkg/Extra.fdf.inc`
+    references a prebuilt-binary INF (`ufpdevicefw`) that trips the GenSec issue above and is
+    commented out for d2s. Building through a `subst X:` drive keeps the paths short.
   - **Odin on this host accepts plain `.tar` and rejects `.tar.md5` (observed 2026-11-16).** The
     TWRP restore only succeeded when `ap3-twrp.tar` (no appended md5) was used; both
     `recovery.tar` and the `.tar.md5` variant failed at `__XmitData_Write` / `RQT_CLOSE !!` /
