@@ -130,6 +130,23 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     table and the full 10-entry 2,070,328 B dtbo table, i.e. exactly what the TWRP image carries).
     These are untested on hardware: the phone is still parked in download mode and every write
     path needs a flasher (see the state note above).
+  - **Offline hardware inventory (2026-11-16, from the dumps alone).** `tools/d2s-fdt.py` reads the
+    live FDT without dtc: 1,915 nodes, model `Samsung D2X EUR OPEN 24 board based on EXYNOS9825`,
+    **eight `/memory` ranges totalling 12,177 MiB** (three below 4 GiB, then five 2 GiB blocks from
+    `0x880000000`), 15 reserved-memory carve-outs, GIC-400 at the d1x frames
+    (`0x10101000`/`0x10102000`/`0x10104000`/`0x10106000`), UFS `0x13D60000` (hw-rev 6, HS-G4,
+    2 lanes), `decon_f@0x19030000` (chip_ver `0x265c`, max_win 6), touch `sec,sec_ts` at hsi2c
+    `0x104B0000`/`0x48`, PMIC `s2mps19` on `speedy@15970000`. CPU MPIDR map is identical to d1x
+    (`arm,ananke` 0x0-0x5 plus `arm,cheetah` 0x100/0x101). Written up in `docs/D2S_HARDWARE.md`
+    together with the d1x delta and the GPT geometry (4096-byte blocks: `boot` 27264-41343,
+    `recovery` 41344-57855, `misc` 83840-84095, `userdata` 3538432-62476282 — d1x's userdata
+    start LBA does not apply here).
+    **`dtbo` entry 9 is only an overlay** (`compatible = samsung,D2X EUR OPEN 24`, no `model`, no
+    `/memory`): LK merges it onto the 238,844 B base DT from the `dtb` partition, and the kernel
+    sees the 390,213 B merged tree. The same tool decompiles to dts source, which produced
+    `dtb/d2s-live.dts` (505,343 B, git-ignored) — the input for the device repo's `dts/d2s.dts`.
+    `port/d2s/board.toml` is the first cut of that profile: measured values only, TODO for the
+    defconfig, the `d2sPkg` DSC, the DT choice and the PSCI conduit.
   - **State of the phone after the DTH rejection (important, 2026-11-16 ~02:30).** `adb reboot
     recovery` had set the boot-control block in `misc` to "boot recovery", and that recovery is now
     the rejected experiment image, so every power-on lands in download mode again and Android

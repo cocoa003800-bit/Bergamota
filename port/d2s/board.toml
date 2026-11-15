@@ -1,0 +1,111 @@
+# d2s device profile — DRAFT, filled from the dumped hardware only.
+#
+# Derived from research/unixnu-d1x/board.toml (same schema, same SoC) with every d2s-specific
+# value taken from this repo's own captures:
+#   * backup/note10/live.dtb          -> memory map, GIC/UFS/display/touch (docs/D2S_HARDWARE.md)
+#   * backup/note10/gpt-primary.bin   -> partition LBAs (4096-byte logical blocks)
+#   * backup/note10/{boot,recovery}.img, dtb.img, dtbo.img -> image shapes (NOTES.md)
+# Anything marked TODO has NOT been measured and must not be guessed before the first boot.
+schema_version = 2
+
+[board]
+example = false
+name = "d2s"
+soc = "exynos9825"
+soc_source = "exynos9825"
+os_profile = "ipados-17.7.11-21H461"
+description = "Samsung Galaxy Note10+ 5G (SM-N976N, d2s, Exynos 9825), 12 GB / 256 GB"
+kit = "d2s"
+
+[components]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "DarwinBoot", "XnuPrelink"]
+
+[kernel]
+defconfig = "d2s_defconfig"                       # TODO: fork of d1x_defconfig, unchanged until the DT is ours
+config_fragments = ["arch:configs/common.config", "soc:configs/exynos9825.config", "os:configs/ipados.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+
+[device_tree]
+source = "device:dts/d2s.dts"                     # TODO: generate from live.dtb (390,213 B, 1,915 nodes)
+include_dirs = ["soc:dts"]
+
+[firmware]
+config = "d2s"
+dsc = "Platforms/Samsung/d2sPkg/d2s.dsc"          # TODO: uefi-d1x fork; not published upstream
+fd = "Build/d2sPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+packages = [
+  "{uefi}", "{uefi}/Platforms/Samsung", "{tree}/package",
+  "{tree}/drivers/DarwinBoot", "{edk2}", "{uefi}/Common/Mu",
+  "{uefi}/Common/Mu_OEM_Sample", "{uefi}/Silicon/Samsung",
+  "{uefi}/Silicon/Silicium", "{uefi}/Silicium-ACPI",
+]
+
+[firmware.defines]
+DEVICE_MODEL = "d2s"
+ENABLE_SECUREBOOT = "0"
+
+[bootimg]
+# LK on this unit accepts header v2 (or v1) with a BIG-ENDIAN dt_table, page 0x800.
+# Measured shapes and hashes: NOTES.md; builder: tools/d2s-bootimg.py.
+# The three viable DT options are listed in docs/D2S_HARDWARE.md §10.
+# TODO: pick one after the first successful heartbeat boot:
+#   dt_table = "merged live FDT"      (logs/v2-be-live.img)
+#   dt_table = "samsung base table"   (logs/v2-raw-dtb.img)
+#   dt_table = "base + dtbo overlay" (LK merges; entry 9)
+
+[payload]
+volume = "D2SESP"                                 # TODO: untested
+size_mib = 256
+loader = "firmware"
+title = "Boot UniXNU"
+kernel_args = ["-v", "serial=3", "debug=0x14e"]
+
+[payload.adt]
+chip_id = "976"
+# Identical to d1x and confirmed from our own /cpus nodes: A55 0x0-0x3, A75 0x4-0x5,
+# Mongoose M4 0x100-0x101 (compatible arm,ananke / arm,cheetah, enable-method psci).
+cpu_regs = "0x0,0x1,0x2,0x3,0x4,0x5,0x100,0x101"
+psci_method = "smc"                               # TODO: verify the SMC conduit on d2s
+dram_size = 0x300000000
+# Our FDT declares EIGHT ranges (docs/D2S_HARDWARE.md §2). d1x's single range hid ~10 GiB:
+#   0x80000000 +0x3AB00000, 0xC0000000 +0x20000000, 0xE1900000 +0x1E700000,
+#   0x880000000 +0x80000000, 0x900000000 +0x80000000, 0x980000000 +0x80000000,
+#   0xA00000000 +0x80000000, 0xA80000000 +0x80000000
+dram_ranges = [
+  { base = 0x80000000,  size = 0x3AB00000 },
+  { base = 0xC0000000,  size = 0x20000000 },
+  { base = 0xE1900000,  size = 0x1E700000 },
+  { base = 0x880000000, size = 0x80000000 },
+  { base = 0x900000000, size = 0x80000000 },
+  { base = 0x980000000, size = 0x80000000 },
+  { base = 0xA00000000, size = 0x80000000 },
+  { base = 0xA80000000, size = 0x80000000 },
+]
+unique_chip_id = "required"
+
+[userdata]
+# Measured: logs/d2s-gpt.txt, 4096-byte logical blocks.
+# d1x starts at 3313152; ours is 3538432 — do not copy d1x numbers.
+first_lba = 3538432
+last_lba = 62476282
+lba_bytes = 4096
+windows = [
+  { name = "OS", component = "OS" },
+  { name = "SystemOS", component = "Cryptex1,SystemOS" },
+  # d1x's VAR was 32 MiB and filled up (launchd ENOSPC). Size it deliberately here.
+]
+
+[package]
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ipados-17.7.11-21H461" = "d2s_defconfig"
+
+# Measured hardware the firmware/DT work must respect (docs/D2S_HARDWARE.md):
+#   GIC-400   dist 0x10101000, cpu 0x10102000, 0x10104000, virt 0x10106000
+#   UFS       host 0x13D60000, UNIPRO 0x13D61100, PHY 0x13D50000, hw-rev 6, HS-G4, 2 lanes
+#   DECON     decon_f 0x19030000 (chip_ver 0x265c, max_win 6, dpp_cnt 7), decon_t 0x19050000,
+#             dsim 0x19080000, dphy 0x19160000/0x19161000
+#   Framebuffer 0xCA000000, panel 3040x1440 (frame = 17,510,400 B at 32 bpp)
+#   Touch     sec_ts on hsi2c 0x104B0000 addr 0x48, regulators tsp_io / tsp_avdd
+#   PMIC      s2mps19 on speedy 0x15970000 (SPI)

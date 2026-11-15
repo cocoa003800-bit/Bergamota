@@ -235,6 +235,42 @@ def dump(root, path, max_props=40):
         print(f"  + {c.name}")
 
 
+def to_dts(root, indent="\t"):
+    """Render the tree as dts source (the host has no dtc to do it).
+
+    Output goes to the git-ignored `dtb/` area, not into the repo: it is dump-derived.
+    """
+    lines = ["/dts-v1/;", ""]
+
+    def emit(node, depth, label=None):
+        pad = indent * depth
+        name = node.name or "/"
+        lines.append(f"{pad}{name} {{")
+        body = indent * (depth + 1)
+        for k, v in node.props.items():
+            txt = v.rstrip(b"\x00")
+            # A dt string property is NUL-terminated; a 4-byte cell that happens to be mostly
+            # NUL bytes (reg = <0x48>) is not, which is how the two are told apart here.
+            printable = (txt and v.endswith(b"\x00")
+                         and all(32 <= b < 127 or b in (0, 9, 10) for b in txt))
+            if printable:
+                parts = [p.decode() for p in txt.split(b"\x00")]
+                val = ", ".join('"%s"' % p for p in parts)
+            elif v and len(v) % 4 == 0:
+                val = "<" + " ".join(f"0x{x:x}" for x in struct.unpack(f">{len(v) // 4}I", v)) + ">"
+            elif v:
+                val = "/bits/ 8 <" + " ".join(f"0x{b:02x}" for b in v) + ">"
+            else:
+                val = ""
+            lines.append(f"{body}{k} = {val};" if val else f"{body}{k};")
+        for c in node.children:
+            emit(c, depth + 1)
+        lines.append(f"{pad}}};")
+
+    emit(root, 0)
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -244,6 +280,7 @@ def main(argv=None):
     ap.add_argument("--path", metavar="PATH", help="alias of --node")
     ap.add_argument("--grep", metavar="PATTERN")
     ap.add_argument("--stats", action="store_true", help="header/structure sizes")
+    ap.add_argument("--dts", metavar="OUT", help="write the tree as dts source (keep it out of git)")
     a = ap.parse_args(argv)
 
     root, reserved, hdr = parse(a.dtb)
@@ -257,6 +294,11 @@ def main(argv=None):
         dump(root, a.node or a.path)
     if a.grep:
         grep(root, a.grep)
+    if a.dts:
+        src = to_dts(root)
+        with open(a.dts, "w", encoding="utf-8") as f:
+            f.write(src)
+        print(f"wrote {a.dts}: {len(src)} chars, {src.count('{')} nodes")
     if not (a.summary or a.node or a.path or a.grep or a.stats):
         summary(root, reserved)
     return 0
