@@ -213,11 +213,49 @@ def heartbeat_stub(fb_base=0xCA000000, span=0x100000, colour=0xFFFF0000):
     return b"".join(struct.pack("<I", i) for i in w)
 
 
+def heartbeat_reset_stub(fb_base=0xCA000000, span=0x100000, colour=0xFFFF0000,
+                         seconds=8, tb_hz=26_000_000):
+    """Paint, then wait `seconds` on the generic counter and request a PSCI SYSTEM_RESET.
+
+    The paint proves the image jumped only if 0xCA000000 is what DECON scans out, which two failed
+    attempts now put in doubt (the screen kept showing LK's text). The reset is independent of the
+    display: if the phone power-cycles every `seconds`, our code definitely ran, whatever the panel
+    is showing. 26 MHz is the d1x/d2s timebase.
+    """
+    ticks = seconds * tb_hz
+    w = [
+        a64_movz(1, (fb_base >> 16) & 0xFFFF, 1),
+        a64_movz(2, colour & 0xFFFF, 0),
+        a64_movk(2, (colour >> 16) & 0xFFFF, 1),
+        a64_movz(3, (span >> 16) & 0xFFFF, 1),
+        a64_add_x(3, 1, 3),
+        a64_str_w_post(2, 1),                      # paint loop
+        a64_cmp_x(1, 3),
+        a64_b_cond(0b0011, -8),
+        0xD53BE040,                                # mrs x4, cntpct_el0
+        a64_movz(5, ticks & 0xFFFF, 0),
+        a64_movk(5, (ticks >> 16) & 0xFFFF, 1),
+        a64_add_x(5, 4, 5),                        # x5 = deadline
+        0xD53BE040,                                # loop_wait: mrs x4, cntpct_el0
+        a64_cmp_x(4, 5),
+        a64_b_cond(0b0011, -8),                    # b.lo loop_wait
+        a64_movz(0, 0x0009, 0),                    # PSCI SYSTEM_RESET (0x84000009)
+        a64_movk(0, 0x8400, 1),
+        0xD4000003,                                # smc #0
+        a64_b(0),
+    ]
+    return b"".join(struct.pack("<I", i) for i in w)
+
+
 def decode_stub(blob):
     """Read the stub back as mnemonics, so a bad encoder is caught here, not on the phone."""
     out = []
     for (w,) in struct.iter_unpack("<I", blob):
-        if w & 0xFF800000 == 0xD2800000:
+        if w == 0xD53BE040:
+            out.append("mrs x4, cntpct_el0")
+        elif w == 0xD4000003:
+            out.append("smc #0")
+        elif w & 0xFF800000 == 0xD2800000:
             out.append(f"movz x{(w & 31)}, #{((w >> 5) & 0xFFFF):#x}, lsl #{(w >> 21) & 3}")
         elif w & 0xFF800000 == 0xF2800000:
             out.append(f"movk x{(w & 31)}, #{((w >> 5) & 0xFFFF):#x}, lsl #{(w >> 21) & 3}")
@@ -313,6 +351,9 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--heartbeat", action="store_true",
                     help="use the built-in paint-the-framebuffer stub instead of --kernel")
+    ap.add_argument("--stub", default="paint", choices=["paint", "reset"],
+                    help="paint: colour the framebuffer and spin; reset: paint, wait, PSCI reset "
+                         "(a display-independent proof that the image was jumped to)")
     ap.add_argument("--mode", default="v2", choices=["v2", "v2rdtbo", "v1rdtbo"],
                     help="image shape: v2 dtb section (d1x-proven), v2 + recovery_dtbo, or "
                          "v1 + recovery_dtbo (how TWRP is built)")
@@ -338,7 +379,7 @@ def main(argv=None):
             print(f"   entry {a.extract} -> {a.out}")
         return 0
     if a.heartbeat and a.out and (a.dtb or a.raw_dt_table):
-        stub = heartbeat_stub()
+        stub = heartbeat_stub() if a.stub == "paint" else heartbeat_reset_stub()
         for i, d in enumerate(decode_stub(stub)):
             print(f"   +0x{i*4:02x}  {d}")
         if a.raw_dt_table:

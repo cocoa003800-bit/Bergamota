@@ -147,6 +147,17 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     `dtb/d2s-live.dts` (505,343 B, git-ignored) — the input for the device repo's `dts/d2s.dts`.
     `port/d2s/board.toml` is the first cut of that profile: measured values only, TODO for the
     defconfig, the `d2sPkg` DSC, the DT choice and the PSCI conduit.
+  - **Heartbeat #3 (`ap2`, Samsung's own base dt table verbatim) also stops at `UFDT`.** So the DT
+    *content* is not the problem: the known-good base table fails the same way as our merged tree.
+    Two next experiments, both built:
+    1. `logs/cand-v1-rdtbo.img` / `logs/odin/ap4-v1-rdtbo.tar` — **v1 + recovery_dtbo carrying the
+    full 10-entry dtbo table** (2,070,328 B), i.e. byte-for-byte the shape of the TWRP image that
+    this bootloader provably accepts on the recovery partition, with our 36-byte paint stub as the
+    kernel. If the `UFDT` stop is about the v2 dtb section, this removes it.
+    2. `logs/cand-reset.img` / `logs/odin/ap5-reset.tar` — v2 + Samsung table, kernel = a 76-byte
+    stub that paints, waits **8 s on CNTPCT (26 MHz, ticks 208,000,000)** and issues **PSCI
+    SYSTEM_RESET (0x84000009)** via `smc #0`. That makes "did LK jump to us?" observable without
+    the display: the phone will power-cycle every 8 s if and only if our code ran.
   - **Odin on this host accepts plain `.tar` and rejects `.tar.md5` (observed 2026-11-16).** The
     TWRP restore only succeeded when `ap3-twrp.tar` (no appended md5) was used; both
     `recovery.tar` and the `.tar.md5` variant failed at `__XmitData_Write` / `RQT_CLOSE !!` /
