@@ -188,6 +188,15 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     beyond1lte uses `base 0xC9000000`, `size 0x200000`), `Platforms/Samsung/<device>Pkg/*.dsc|.dec|
     .fdf|DeviceBuild.py`, and the SoC package include. `d2s` can start as a 9820 copy because GIC,
     UART, UFS and timer IP are the same; the DRAM map and panel differ (docs/D2S_HARDWARE.md).
+  - **Full Windows build toolchain now in place (2026-11-16).** Under `tools/toolchain/` (git-ignored):
+    **LLVM 19.1.7** (`clang+llvm-19.1.7-x86_64-pc-windows-msvc`, from the portable `.tar.xz`, gives
+    `clang.exe` + the `lld-link.exe` that EDK2's CLANGPDB needs, and compiles `--target=aarch64-none-elf`
+    fine), **GNU Make 3.81** (GnuWin32 `make` + its `libintl3`/`libiconv2` DLLs — the bin package alone
+    exits 127), and Zig 0.17.1. `winget` installs hung on extraction, so everything was fetched directly.
+    **Python 3.12** is installed user-scope because the pip requirement `edk2-pytool-library~=0.23.17`
+    has no 3.9 build and pyyaml has no 3.15 wheel; `pip install -r pip-requirements.txt` then succeeds.
+    `tools/d2s-uefi-build.cmd` wires PATH (LLVM, make, Python 3.12) plus vcvars64 and runs
+    `build_uefi.py -d d2s`.
   - **Odin on this host accepts plain `.tar` and rejects `.tar.md5` (observed 2026-11-16).** The
     TWRP restore only succeeded when `ap3-twrp.tar` (no appended md5) was used; both
     `recovery.tar` and the `.tar.md5` variant failed at `__XmitData_Write` / `RQT_CLOSE !!` /
