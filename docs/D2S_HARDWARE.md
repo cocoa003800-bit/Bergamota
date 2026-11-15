@@ -181,3 +181,8 @@ Full list in `logs/d2s-gpt.txt` (37 entries). The ones the port touches:
   So the port has three options and must pick one deliberately: ship the merged `live.dtb` in the
   boot image's dt_table (what `logs/v2-be-live.img` does), ship base DT + overlay and let LK merge,
   or ship Samsung's own base table verbatim (`logs/v2-raw-dtb.img`).
+  Measured check of that choice: base = 1,111 nodes, overlay = 1,368 nodes (all of them under
+  `/fragment@N/__overlay__` plus `__local_fixups__`), merged = 1,915 nodes. The two raw trees
+  therefore **cannot be concatenated** — the overlay is a real fragment/fixup image and merging
+  rewrites phandles. Shipping the merged tree is the only option that needs no merge work on our
+  side, which is why `logs/v2-be-live.img` is the first candidate to try.
