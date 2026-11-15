@@ -147,6 +147,17 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     `dtb/d2s-live.dts` (505,343 B, git-ignored) — the input for the device repo's `dts/d2s.dts`.
     `port/d2s/board.toml` is the first cut of that profile: measured values only, TODO for the
     defconfig, the `d2sPkg` DSC, the DT choice and the PSCI conduit.
+  - **The dump files carry 82 bytes of `dd` stderr (found 2026-11-16, cost a failed flash).** The
+    partition dumps were taken with `adb exec-out 'dd ...' > file`, so dd's summary line landed in
+    the file: `dump = partition + 82 B` for BOTH `boot` (57,671,762 vs 57,671,680) and `recovery`
+    (67,633,234 vs 67,633,152), the tail being the text `64+1 records in / 64+1 records out /
+    67633152 bytes (65 M) copied, ...`. Odin therefore wrote 82 bytes past the end of the recovery
+    partition and answered `__XmitData_Write` / `RQT_CLOSE !!` / `Complete(Write) operation failed`
+    twice, with no other diagnostic. Exact-size copies now live in `logs/odin/clean/`
+    (`boot.img` 57,671,680 B, `recovery.img` 67,633,152 B) and the Odin AP tars are rebuilt from
+    them with an appended md5: `ap1-heartbeat.tar.md5` (390 K), `ap2-heartbeat-dtb.tar.md5`
+    (240 K), `ap3-twrp.tar.md5` (64 M). Always compare Odin's `Total Binary size` line against the
+    file size before pressing Start.
   - **State of the phone after the DTH rejection (important, 2026-11-16 ~02:30).** `adb reboot
     recovery` had set the boot-control block in `misc` to "boot recovery", and that recovery is now
     the rejected experiment image, so every power-on lands in download mode again and Android
