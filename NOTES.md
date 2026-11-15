@@ -106,13 +106,40 @@
 the phone dropped into download mode**, i.e. LK read the dt_table and refused it — the same
     `[DTH] dt table header check fail` the d1x record notes for a header-v1 image without a DT. The
     stub was never reached, so this was a packaging rejection, not a code fault.
-  - **Why it was rejected (working hypothesis, one concrete delta).** The d1x image LK accepted
-    carried a **376 KiB dt_table = 385,024 B = exactly 188 x 2048**, i.e. a whole number of flash
-    pages; ours was 390,280 B. `tools/d2s-bootimg.py` now pads `dt_table.total_size` up to a
-    multiple of the page size and grew `--mode {v2, v2rdtbo, v1rdtbo}` (the last one is how every
-    Samsung recovery image on this phone is built: header v1 + `recovery_dtbo`). Rebuilt:
-    `logs/cand-v2-aligned.img` (sha256 `7d7311e4…`, 391,168 B table), `cand-v2rdtbo.img`
-    (`95c6eeca…`, both slots), `cand-v1rdtbo.img` (`a435e7f6…`).
+  - **Why it was rejected -- ENDIANNESS, proven from the dumps (2026-11-16, offline).** The
+    partitions `dtb` and `dtbo` are themselves dt_tables, so the dump contains Samsung's own
+    reference. `dtbo.img` opens with `d7 b7 ab 1e | 00 1f 97 38 | 00000020 | 00000020 | 0000000a |
+    00000020 | 00000800 | 00000000` -- **every field is big-endian** (FDT byte order), which decodes
+    to magic `0xd7b7ab1e`, total 2,070,328 (= exactly TWRP's `recovery_dtbo_size`), 32-byte header
+    and entries, **10 entries**, entries_offset 32, page 0x800, version 0. `dtb.img` is the same
+    shape with **one** entry: total 238,908, entry size 238,844 at offset 64, `id`/`rev` 0.
+    Our generator wrote the header with `struct.pack("<...")`, so LK read the magic as
+    **0x1eabb7d7** and refused with `[DTH] dt table header check fail`. **The padding guess was
+    wrong:** Samsung's totals (2,070,328 / 238,908) are not multiples of the 0x800 page, so
+    alignment is not part of the contract. `tools/d2s-bootimg.py` now packs and parses dt_tables
+    big-endian (`--dt-info` decodes `dtb`/`dtbo` directly), defaults to no padding, and grew
+    `--raw-dt-table` (embed a dumped table verbatim) and `--dtbo` (separate table for the
+    recovery_dtbo slot, which is how TWRP is built). Also fixed: `header_version` had been written as a hardcoded 2 even in v1 mode, and the v1
+    header padding used the 1660-byte buffer instead of the 1648-byte header, shifting every
+    section by 12 bytes (caught by checking where the dt_table actually landed).
+  - **Rebuilt candidates (all now big-endian, verified by decoding them back):**
+    `logs/v2-be-live.img` (`0685fd78…`, v2, one-entry 390,280 B table built from `live.dtb`),
+    `logs/v2-raw-dtb.img` (`38deb995…`, v2, Samsung's own 238,908 B table copied verbatim -- the
+    most faithful normal-boot shape), `logs/v1rdtbo-live.img` (`d53f92ac…`, v1 +
+    recovery_dtbo), and `logs/v2rdtbo-full.img` (`f96328eb…`, v2 plus both slots: Samsung's dtb
+    table and the full 10-entry 2,070,328 B dtbo table, i.e. exactly what the TWRP image carries).
+    These are untested on hardware: the phone is still parked in download mode and every write
+    path needs a flasher (see the state note above).
+  - **State of the phone after the DTH rejection (important, 2026-11-16 ~02:30).** `adb reboot
+    recovery` had set the boot-control block in `misc` to "boot recovery", and that recovery is now
+    the rejected experiment image, so every power-on lands in download mode again and Android
+    does not come up. **`boot` was never written**, so nothing is lost: restoring TWRP (or a stock
+    recovery) clears the loop. `backup/note10/gpt-primary.bin` places `misc` at **lba 83840
+    (byte 0x28f0000, 256 KiB)**, `param` at lba 9216, `boot` at lba 27264, `recovery` at lba 41344,
+    `persistent` at lba 83712 — enough to clear the BCB by hand later.
+    Prepared for that restore: `logs/odin/recovery.tar` (67,635,200 B, the dumped TWRP image in an
+    Odin-flashable tar). The elevated Zadig step that would give Heimdall write access was declined,
+    so while the phone sits in download mode the porting work continues **offline from the dumps**.
   - **Heimdall is now installed** (winget `BenjaminDobell.Heimdall` 1.4.0,
     `…/WinGet/Packages/BenjaminDobell.Heimdall_*/Heimdall Suite/heimdall.exe`, use from its own
     directory for the DLLs). `heimdall detect` runs and libusb initialises, but no Samsung device
