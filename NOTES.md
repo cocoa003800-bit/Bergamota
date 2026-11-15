@@ -172,6 +172,22 @@ the phone dropped into download mode**, i.e. LK read the dt_table and refused it
     it needs the EDK2 toolchain that this host still lacks.
     Operational lesson: Odin failures here were **the cable**, not the images or the driver. With a
     good cable, plain `.tar` + exact-size member writes PASS every time (ap2, ap3, ap4, ap5).
+  - **AArch64 toolchain on Windows, no WSL (2026-11-16).** The host has MSVC 14.44 (VS2022) and
+    14.51 (VS18 BuildTools) plus Windows SDK 10.0.26100, but **no ARM64 MSVC target**, so EDK2's
+    CLANGPDB path needs clang/lld. `winget install zig.zig` hung while extracting, so the Zig 0.17.1
+    zip was downloaded and unpacked directly to `tools/toolchain/zig-x86_64-windows-0.17.1`
+    (git-ignored working copy, 100 MB): `zig cc --target=aarch64-freestanding -c` compiles AArch64,
+    and **`BootShim/BootShim.S` from Mu-Silicium assembles to a 112-byte flat binary** that decodes
+    correctly (`adr x1, _Payload`, `b _Start`, `FD_BASE 0x9FC00000`, `FD_SIZE 0x400000`,
+    `ARMd` header at +0x38). Note Zig's target syntax changed: `aarch64-none-elf` is rejected,
+    `aarch64-freestanding` works. Still missing for a full EDK2 build: `make`.
+  - **What a d2s UEFI port needs in Mu-Silicium (surveyed from the clone).** Upstream has
+    `BootShim/`, `Silicon/Samsung/S5E9820Pkg` and `Platforms/Samsung/beyond1ltePkg` (Galaxy S10,
+    Exynos 9820) but **no 9825 and no d1x/d2x platform**. The pattern is three pieces:
+    `Resources/Configs/<device>.toml` (boot_shim / uefi_fd base+size / boot_image header version —
+    beyond1lte uses `base 0xC9000000`, `size 0x200000`), `Platforms/Samsung/<device>Pkg/*.dsc|.dec|
+    .fdf|DeviceBuild.py`, and the SoC package include. `d2s` can start as a 9820 copy because GIC,
+    UART, UFS and timer IP are the same; the DRAM map and panel differ (docs/D2S_HARDWARE.md).
   - **Odin on this host accepts plain `.tar` and rejects `.tar.md5` (observed 2026-11-16).** The
     TWRP restore only succeeded when `ap3-twrp.tar` (no appended md5) was used; both
     `recovery.tar` and the `.tar.md5` variant failed at `__XmitData_Write` / `RQT_CLOSE !!` /
