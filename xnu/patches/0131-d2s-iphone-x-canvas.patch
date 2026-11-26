@@ -1,6 +1,6 @@
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
-@@ -155,10 +155,24 @@
+@@ -152,7 +152,21 @@
  	int native = 0;
  	PE_parse_boot_argn("sweetfb_native", &native, sizeof(native));
  	fLogicalW = fWidth;
@@ -19,9 +19,6 @@
 +		fLogicalH = SWEET_FB_LOGICAL_H;
 +	}
 +#endif
- 	if (!native && fWidth <= SWEET_FB_LOGICAL_W && fHeight <= SWEET_FB_LOGICAL_H) {
+ #if defined(DREAMLTE)
+ 	if (!native) {
  		fLogicalW = SWEET_FB_LOGICAL_W;
- 		fLogicalH = SWEET_FB_LOGICAL_H;
- 	}
- 	fOffX = (int32_t)(fLogicalW - fWidth) / 2;
- 	fOffY = (int32_t)(fLogicalH - fHeight) / 2;
