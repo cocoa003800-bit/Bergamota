@@ -1,0 +1,45 @@
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -288,7 +288,23 @@
+ 	.align 2
+ 	.globl EXT(sweet_secondary_entry)
+ LEXT(sweet_secondary_entry)
+ 	msr		DAIFSet, #0xf
++	/*
++	 * ap250: the low trampoline already proved this core can fetch and store in
++	 * the 0x8f000000 bank (ap249: rw=1, tramp stage=1), so record how far the
++	 * PSCI entry gets. The stage word is 0x8f000800 = tramp page + 0x800, the
++	 * same word the panic path reads, so every marker below overwrites it.
++	 *   0x22 entry  0x31/0x32/0x33 CurrentEL=EL1/EL2/EL3  0x3f bad EL
++	 *   0x41 about to jump to LowResetVectorBase   0x51 about to eret from EL2
++	 */
++	MOV64	x13, 0x8f000800		// stage word (phys, MMU off)
++	mov		x14, #0x22		// PSCI entry reached
++	str		w14, [x13]
+ 	mrs		x1, CurrentEL
++	mov		x14, x1
++	lsr		x14, x14, #2
++	orr		x14, x14, #0x30		// 0x31 EL1, 0x32 EL2, 0x33 EL3
++	str		w14, [x13]
++	dsb		sy
+ 	cmp		x1, #0x4
+ 	b.eq	Lsweet_secondary_el1
+@@ -323,3 +323,6 @@
+ 	mov		x1, #0x3c5			// DAIF masked, AArch64 EL1h
+ 	msr		SPSR_EL2, x1
++	mov		x14, #0x51		// EL2 setup done, eret to EL1
++	str		w14, [x13]
++	dsb		sy
+ 	eret
+@@ -326,4 +326,10 @@
+ Lsweet_secondary_bad_el:
++	mov		x14, #0x3f		// came up at an EL we do not handle
++	str		w14, [x13]
++	dsb		sy
+ 	b		.
+ Lsweet_secondary_el1:
++	mov		x14, #0x41		// EL1 path, entering LowResetVectorBase
++	str		w14, [x13]
++	dsb		sy
+ 	/* x0 is deliberately unused; reset_vector selects CPU data by MPIDR. */
