@@ -1,0 +1,49 @@
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -131,2 +131,5 @@
+ 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
++	MOV64	x13, 0x8f000800		// ap251 stage word (phys, MMU off)
++	mov		w14, #0x60		// reset_vector entered, MPIDR not read yet
++	str		w14, [x13]
+
+@@ -147,2 +147,6 @@
+ 	and		x0, x15, #0xFFFF					// Full Aff1:Aff0 (SWEET: core in Aff1)
++	uxth		x14, w15		// encode MPIDR low 16 bits
++	lsl		x14, x14, #8
++	add		x14, x14, #0x61		// MPIDR masked; value = mpidr<<8 | 0x61
++	str		w14, [x13]
+ #else
+@@ -164,2 +164,6 @@
+ Lfound_cpu_data_entry:
++	uxth		x14, w15		// encode MPIDR low 16 bits
++	lsl		x14, x14, #8
++	add		x14, x14, #0x62		// cpu data entry matched MPIDR
++	str		w14, [x13]
+ 	adrp	x20, EXT(const_boot_args)@page
+@@ -167,2 +167,6 @@
+ 	ldr		x0, [x21, CPU_RESET_HANDLER]		// Call CPU reset handler
++	uxth		x14, w15		// encode MPIDR low 16 bits
++	lsl		x14, x14, #8
++	add		x14, x14, #0x66		// reset handler word loaded (0 means NULL)
++	str		w14, [x13]
+ 	cbz		x0, Lskip_cpu_reset_handler
+@@ -179,2 +179,6 @@
+ 1:
++	uxth		x14, w15		// encode MPIDR low 16 bits
++	lsl		x14, x14, #8
++	add		x14, x14, #0x63		// handler validated as start_cpu/resume_idle_cpu
++	str		w14, [x13]
+
+@@ -194,3 +194,11 @@
++	uxth		x14, w15		// encode MPIDR low 16 bits
++	lsl		x14, x14, #8
++	add		x14, x14, #0x65		// about to blr the reset handler (MMU still off)
++	str		w14, [x13]
+ 	blr		x0
+ Lskip_cpu_reset_handler:
++	uxth		x14, w15		// encode MPIDR low 16 bits
++	lsl		x14, x14, #8
++	add		x14, x14, #0x64		// NOT FOUND or NULL handler: spinning at b .
++	str		w14, [x13]
+ 	b		.									// Hang if the handler is NULL or returns
