@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..193e8a2
 --- /dev/null
 +++ b/osfmk/arm64/d2s_gpu_probe.c
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,104 @@
 +/*
 + * d2s_gpu_probe.c - Metal track, level 1: report where the G3D power domain stands, and when
 + * it is already up, read the GPU_ID register once. Nothing is powered, programmed or submitted.
@@ -85,7 +85,6 @@ index 0000000..193e8a2
 +	    (unsigned long long)d2s_gpu_ms_since(t0));
 +
 +	if ((status & D2S_GPU_PWR_LOCAL_MASK) == 0) {
-+		ml_io_unmap((vm_offset_t)pmu, D2S_GPU_PMU_PAGE);
 +		printf("D2S GPU END lvl=1 state=degraded\n");
 +		return;
 +	}
@@ -95,7 +94,6 @@ index 0000000..193e8a2
 +
 +	regs = (volatile uint32_t *)ml_io_map(D2S_GPU_REG_PHYS, D2S_GPU_REG_WINDOW);
 +	if (regs == NULL) {
-+		ml_io_unmap((vm_offset_t)pmu, D2S_GPU_PMU_PAGE);
 +		printf("D2S GPU FLT kind=bus code=0x0 act=degrade\n");
 +		printf("D2S GPU END lvl=1 state=degraded\n");
 +		return;
@@ -108,8 +106,7 @@ index 0000000..193e8a2
 +	printf("D2S GPU END lvl=1 state=%s\n",
 +	    ((prod & D2S_GPU_MODEL_MASK) == D2S_GPU_MODEL_G76) ? "ok" : "degraded");
 +
-+	ml_io_unmap((vm_offset_t)regs, D2S_GPU_REG_WINDOW);
-+	ml_io_unmap((vm_offset_t)pmu, D2S_GPU_PMU_PAGE);
++	/* Mappings are intentionally leaked: ml_io_unmap -> kmem_free hit a permanent entry (ap254 panic). */
 +}
 diff --git a/osfmk/arm64/d2s_gpu_probe.h b/osfmk/arm64/d2s_gpu_probe.h
 new file mode 100644
