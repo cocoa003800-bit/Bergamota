@@ -1,6 +1,6 @@
 diff --git a/osfmk/arm64/d2s_gpu_probe.c b/osfmk/arm64/d2s_gpu_probe.c
 new file mode 100644
-index 0000000..51f1cfe
+index 0000000..193e8a2
 --- /dev/null
 +++ b/osfmk/arm64/d2s_gpu_probe.c
 @@ -0,0 +1,107 @@
@@ -19,7 +19,7 @@ index 0000000..51f1cfe
 + */
 +#include <mach/mach_types.h>
 +#include <kern/clock.h>
-+#include <kern/printf.h>
++#include <kern/misc_protos.h>
 +#include <pexpert/pexpert.h>
 +#include <arm/machine_routines.h>
 +
