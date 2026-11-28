@@ -1,0 +1,23 @@
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -948,7 +948,18 @@
+ 			(void) ml_set_interrupts_enabled(interrupt_state);
+ 			return;
+ 		} else {
+-			panic("Undefined kernel instruction: pc=%p instr=%x", (void*)get_saved_state_pc(state), instr);
++			/*
++			 * ap253: the opcode alone cannot separate a real illegal
++			 * instruction from an illegal execution state, so record the
++			 * exception state too. cpsr bit 21 is PSTATE.IL, bit 4 selects
++			 * AArch32, bits 3:0 are the mode; esr pins the exception class.
++			 */
++			panic("Undefined kernel instruction: pc=%p instr=%x cpsr=%#x esr=%#x"
++			    " far=%p lr=%p sp=%p",
++			    (void*)get_saved_state_pc(state), instr,
++			    (uint32_t)get_saved_state_cpsr(state), (uint32_t)get_saved_state_esr(state),
++			    (void*)get_saved_state_far(state), (void*)get_saved_state_lr(state),
++			    (void*)get_saved_state_sp(state));
+ 		}
+ 	}
+ 
