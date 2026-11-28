@@ -1,0 +1,165 @@
+diff --git a/osfmk/arm64/d2s_gpu_probe.c b/osfmk/arm64/d2s_gpu_probe.c
+new file mode 100644
+index 0000000..51f1cfe
+--- /dev/null
++++ b/osfmk/arm64/d2s_gpu_probe.c
+@@ -0,0 +1,107 @@
++/*
++ * d2s_gpu_probe.c - Metal track, level 1: report where the G3D power domain stands, and when
++ * it is already up, read the GPU_ID register once. Nothing is powered, programmed or submitted.
++ *
++ * Register facts are re-expressed from docs/MALI-BRINGUP-FACTS.md, which cites the stock Exynos
++ * 9825 kernel (GPL-2.0) as documentation. No GPL source text is copied into this file.
++ * Log lines follow docs/METAL-STABILITY.md section 5 (protocol v1) so d2s-gpu-decode.py judges them.
++ *
++ * Why this level does not switch the domain on: the power switch is a CAL/ACPM call, not a PMU
++ * write, and XNU has no ACPM channel yet. R4 forbids touching Mali registers while the owning
++ * block reports itself off, so a level-1 boot that finds the domain off records that fact and
++ * stops. Making the domain come up is M2.2 work.
++ */
++#include <mach/mach_types.h>
++#include <kern/clock.h>
++#include <kern/printf.h>
++#include <pexpert/pexpert.h>
++#include <arm/machine_routines.h>
++
++#include <arm64/d2s_gpu_probe.h>
++
++#define D2S_GPU_PMU_STATUS_PHYS   ((vm_offset_t)0x15862104) /* PMU 0x15860000 + gpu status 0x2104 */
++#define D2S_GPU_PMU_PAGE          ((vm_size_t)0x1000)
++#define D2S_GPU_STATUS_OFF        ((vm_offset_t)0x104)
++#define D2S_GPU_REG_PHYS          ((vm_offset_t)0x18500000) /* mali@18500000, 20 KiB window */
++#define D2S_GPU_REG_WINDOW        ((vm_size_t)0x5000)
++#define D2S_GPU_REG_ID            ((vm_offset_t)0x000)
++#define D2S_GPU_PWR_LOCAL_MASK    0x1u
++#define D2S_GPU_PROD_SHIFT        16
++#define D2S_GPU_PROD_EXPECT       0x7211u
++#define D2S_GPU_MODEL_MASK        0xF00Fu
++#define D2S_GPU_MODEL_G76         0x7001u
++#define D2S_GPU_BUILD             "d2s-m2.1"
++
++static uint64_t
++d2s_gpu_ms_since(uint64_t start)
++{
++	uint64_t delta_ns = 0;
++
++	absolutetime_to_nanoseconds(mach_absolute_time() - start, &delta_ns);
++	return delta_ns / 1000000ULL;
++}
++
++void
++d2s_gpu_probe_boot(void)
++{
++	unsigned int lvl = 0;
++	volatile uint32_t *pmu;
++	volatile uint32_t *regs;
++	uint64_t t0;
++	uint32_t status;
++	uint32_t raw;
++	uint32_t prod;
++
++	if (!PE_parse_boot_argn("d2s_gpu_level", &lvl, sizeof(lvl)) || lvl == 0) {
++		printf("D2S GPU BOOT lvl=0 build=%s\n", D2S_GPU_BUILD);
++		printf("D2S GPU END lvl=0 state=ok\n");
++		return;
++	}
++
++	printf("D2S GPU BOOT lvl=%u build=%s\n", lvl, D2S_GPU_BUILD);
++	if (lvl > 1) {
++		printf("D2S GPU LVL from=%u to=1 why=this image carries level 1 only\n", lvl);
++	}
++
++	t0 = mach_absolute_time();
++
++	pmu = (volatile uint32_t *)ml_io_map(D2S_GPU_PMU_STATUS_PHYS & ~(vm_offset_t)0xFFF,
++	    D2S_GPU_PMU_PAGE);
++	if (pmu == NULL) {
++		printf("D2S GPU FLT kind=bus code=0x0 act=degrade\n");
++		printf("D2S GPU END lvl=1 state=degraded\n");
++		return;
++	}
++
++	status = pmu[D2S_GPU_STATUS_OFF / 4];
++	printf("D2S GPU PWR dom=g3d state=%s ms=%llu\n",
++	    (status & D2S_GPU_PWR_LOCAL_MASK) ? "on" : "off",
++	    (unsigned long long)d2s_gpu_ms_since(t0));
++
++	if ((status & D2S_GPU_PWR_LOCAL_MASK) == 0) {
++		ml_io_unmap((vm_offset_t)pmu, D2S_GPU_PMU_PAGE);
++		printf("D2S GPU END lvl=1 state=degraded\n");
++		return;
++	}
++
++	printf("D2S GPU ARM addr=0x%llx why=read GPU_ID after PWR on\n",
++	    (unsigned long long)D2S_GPU_REG_PHYS);
++
++	regs = (volatile uint32_t *)ml_io_map(D2S_GPU_REG_PHYS, D2S_GPU_REG_WINDOW);
++	if (regs == NULL) {
++		ml_io_unmap((vm_offset_t)pmu, D2S_GPU_PMU_PAGE);
++		printf("D2S GPU FLT kind=bus code=0x0 act=degrade\n");
++		printf("D2S GPU END lvl=1 state=degraded\n");
++		return;
++	}
++
++	raw = regs[D2S_GPU_REG_ID / 4];
++	prod = (raw >> D2S_GPU_PROD_SHIFT) & 0xFFFFu;
++
++	printf("D2S GPU ID raw=0x%x prod=0x%x expect=0x%x\n", raw, prod, D2S_GPU_PROD_EXPECT);
++	printf("D2S GPU END lvl=1 state=%s\n",
++	    ((prod & D2S_GPU_MODEL_MASK) == D2S_GPU_MODEL_G76) ? "ok" : "degraded");
++
++	ml_io_unmap((vm_offset_t)regs, D2S_GPU_REG_WINDOW);
++	ml_io_unmap((vm_offset_t)pmu, D2S_GPU_PMU_PAGE);
++}
+diff --git a/osfmk/arm64/d2s_gpu_probe.h b/osfmk/arm64/d2s_gpu_probe.h
+new file mode 100644
+index 0000000..c1108ae
+--- /dev/null
++++ b/osfmk/arm64/d2s_gpu_probe.h
+@@ -0,0 +1,12 @@
++/*
++ * d2s_gpu_probe.h - Metal track, level 1 probe entry point.
++ *
++ * Contract: d2s_gpu_probe_boot() returns without touching any GPU register when the boot-arg
++ * d2s_gpu_level is absent or 0, so a level-0 boot is byte-for-byte the baseline (R1).
++ */
++#ifndef _ARM64_D2S_GPU_PROBE_H_
++#define _ARM64_D2S_GPU_PROBE_H_
++
++extern void d2s_gpu_probe_boot(void);
++
++#endif /* _ARM64_D2S_GPU_PROBE_H_ */
+diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
+index c40d57b..db19118 100644
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -49,6 +49,7 @@ osfmk/arm64/iofilter_asm.s	optional nos_arm_asm
+ osfmk/arm64/iofilter.c	optional nos_arm_asm
+ osfmk/arm64/gxf_exceptions.s	optional nos_arm_asm
+ osfmk/arm64/lowmem_vectors.c	standard
++osfmk/arm64/d2s_gpu_probe.c	standard
+ osfmk/arm64/sleh.c			standard
+ osfmk/arm64/start.s	optional nos_arm_asm config_pmap_ppl
+ osfmk/arm64/pinst.s	optional nos_arm_asm
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+index bec97fb..20983a5 100644
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -100,6 +100,7 @@
+ #include <kern/zalloc.h>
+ #include <kern/locks.h>
+ #include <kern/debug.h>
++#include <arm64/d2s_gpu_probe.h>
+ #if KPERF
+ #include <kperf/kperf.h>
+ #endif /* KPERF */
+@@ -509,6 +510,9 @@ kernel_bootstrap(void)
+ 	kernel_bootstrap_log("clock_init");
+ 	clock_init();
+ 
++	/* Metal track level 1: report G3D power state, then at most one GPU_ID read. */
++	d2s_gpu_probe_boot();
++
+ 	/*
+ 	 *	Initialize the IPC, task, and thread subsystems.
+ 	 */
